@@ -16,12 +16,67 @@ caching it naturally can). The difference is structural:
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
 
 from ..llm.client import BudgetedClient
 from ..llm.pricing import cost_breakdown
 from ..llm.types import Usage
 from .workflows import Workflow
+
+
+def _parse_verdict(text: str) -> str:
+    """Parse a judge reply into FIRST / SECOND / EQUAL / UNCERTAIN."""
+    up = text.upper()
+    hits = [tok for tok in ("FIRST", "SECOND", "EQUAL") if tok in up]
+    return hits[0] if len(hits) == 1 else "UNCERTAIN"
+
+
+def judge_quality(
+    client: BudgetedClient,
+    judge_model: str,
+    task: str,
+    baseline_out: str,
+    compiled_out: str,
+    rng: random.Random,
+    *,
+    label: str = "judge",
+) -> str:
+    """Compare baseline vs compiled final outputs; return one of
+    'compiled_better' | 'equal' | 'compiled_worse' | 'uncertain'.
+
+    The two answers are presented in a randomized order so the judge cannot favor
+    a fixed position. Uses the BudgetedClient like every other LLM call.
+    """
+    compiled_is_first = rng.random() < 0.5
+    first, second = (
+        (compiled_out, baseline_out) if compiled_is_first else (baseline_out, compiled_out)
+    )
+    system = (
+        "You are a strict evaluator comparing two answers to the same task. "
+        "Judge overall quality: correctness, usefulness, completeness, concision. "
+        "Reply with EXACTLY one word: FIRST, SECOND, or EQUAL."
+    )
+    user = (
+        f"TASK:\n{task}\n\n=== FIRST ANSWER ===\n{first}\n\n"
+        f"=== SECOND ANSWER ===\n{second}\n\n"
+        "Which answer is higher quality? Reply with exactly one word: "
+        "FIRST, SECOND, or EQUAL."
+    )
+    resp = client.call(
+        model=judge_model,
+        system=system,
+        messages=[{"role": "user", "content": user}],
+        cache=False,
+        label=label,
+    )
+    verdict = _parse_verdict(resp.text)
+    if verdict == "EQUAL":
+        return "equal"
+    if verdict == "UNCERTAIN":
+        return "uncertain"
+    compiled_won = (verdict == "FIRST") == compiled_is_first
+    return "compiled_better" if compiled_won else "compiled_worse"
 
 
 @dataclass
@@ -124,6 +179,21 @@ class Comparison:
     trials: int
     separate: ModeSummary
     compiled: ModeSummary
+    quality: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def n_judged(self) -> int:
+        return sum(self.quality.values())
+
+    @property
+    def quality_no_loss_pct(self) -> float:
+        """Share of judged examples where compiled did NOT lose quality
+        (compiled_better + equal), over all judged."""
+        n = self.n_judged
+        if not n:
+            return 0.0
+        ok = self.quality.get("compiled_better", 0) + self.quality.get("equal", 0)
+        return 100.0 * ok / n
 
     @property
     def cost_savings_pct(self) -> float:
@@ -156,6 +226,9 @@ def compare(
     n_examples: int,
     trials: int = 1,
     reset_cache_between_examples: bool = True,
+    judge: bool = False,
+    judge_model: str | None = None,
+    judge_seed: int = 0,
 ) -> Comparison:
     """Run both modes over n_examples x trials and aggregate.
 
@@ -168,6 +241,11 @@ def compare(
         for m in ("separate", "compiled")
     }
     usages: dict[str, Usage] = {"separate": Usage(), "compiled": Usage()}
+    quality: dict[str, int] = {
+        "compiled_better": 0, "equal": 0, "compiled_worse": 0, "uncertain": 0
+    }
+    rng = random.Random(judge_seed)
+    jmodel = judge_model or model
 
     for _ in range(trials):
         for task in tasks:
@@ -183,6 +261,12 @@ def compare(
                 acc[res.mode]["latency"] += res.latency_s
                 acc[res.mode]["runs"] += 1
                 acc[res.mode]["calls"] += res.n_calls
+            if judge and sep.outputs and comp.outputs:
+                verdict = judge_quality(
+                    client, jmodel, task, sep.outputs[-1], comp.outputs[-1], rng,
+                    label=f"{wf.name}/judge",
+                )
+                quality[verdict] += 1
 
     def summ(mode: str) -> ModeSummary:
         a = acc[mode]
@@ -203,6 +287,7 @@ def compare(
         trials=trials,
         separate=summ("separate"),
         compiled=summ("compiled"),
+        quality=quality if judge else {},
     )
 
 

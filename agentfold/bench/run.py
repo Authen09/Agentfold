@@ -116,6 +116,27 @@ def format_report(
         )
     lines.append("")
 
+    judged = [c for c in comparisons if c.n_judged]
+    if judged:
+        lines.append("## Quality (compiled vs baseline, LLM-judged)\n")
+        lines.append(
+            "Order-randomized per example to avoid position bias. "
+            "'No-quality-loss' = compiled judged better or equal.\n"
+        )
+        lines.append(
+            "| Workflow | Judged | Compiled better | Equal | Compiled worse "
+            "| Uncertain | No-loss % |"
+        )
+        lines.append("|---|---|---|---|---|---|---|")
+        for c in judged:
+            q = c.quality
+            lines.append(
+                f"| {c.workflow} | {c.n_judged} | {q.get('compiled_better', 0)} | "
+                f"{q.get('equal', 0)} | {q.get('compiled_worse', 0)} | "
+                f"{q.get('uncertain', 0)} | {c.quality_no_loss_pct:.0f}% |"
+            )
+        lines.append("")
+
     lines.append("## Conclusion\n")
     if comparisons:
         avg_in = sum(c.input_cost_savings_pct for c in comparisons) / len(comparisons)
@@ -133,16 +154,25 @@ def format_report(
             "prefix from cache; the baseline (separate agents, no cross-call caching) "
             "re-sends overlapping context at full input price."
         )
+        if judged:
+            q_avg = sum(c.quality_no_loss_pct for c in judged) / len(judged)
+            worse = sum(c.quality.get("compiled_worse", 0) for c in judged)
+            lines.append(
+                f"\n\n**Quality:** across {len(judged)} judged workflow(s), compiled "
+                f"showed no quality loss in {q_avg:.0f}% of examples "
+                f"({worse} judged worse than baseline). See the Quality table."
+            )
         if not simulated:
             lines.append(
-                "\n\n**Honest caveats:** (1) these are structural reproductions, not "
-                "the exact tutorial graphs; (2) output-token counts differ between "
-                "modes, so total-cost savings is partly a non-caching effect — "
-                "input-cost savings is the clean number; (3) quality equivalence is "
-                "not yet graded (an LLM-judge pass is the next step); (4) the cache "
-                "discount, hence savings, varies by model; (5) small example/trial "
-                "counts are noisy. Any case with little/no savings or quality loss "
-                "must be reported here."
+                "\n\n**Honest caveats:** (1) structural reproductions, not the exact "
+                "tutorial graphs; (2) output-token counts differ between modes, so "
+                "total-cost savings is partly a non-caching effect — input-cost "
+                "savings is the clean number; (3) quality is LLM-judged, and when the "
+                "judge model equals the measured model this is a weak self-judge "
+                "(a stronger independent judge via --judge-model is better); (4) the "
+                "cache discount, hence savings, varies by model; (5) results are noisy "
+                "at small sample sizes. Any case with little/no savings or quality "
+                "loss is reported above."
             )
     else:
         lines.append("No comparisons completed.")
@@ -158,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--examples", type=int, default=5)
     ap.add_argument("--trials", type=int, default=1)
     ap.add_argument("--max-usd", type=float, default=None)
+    ap.add_argument("--judge", action="store_true", help="LLM-judge quality (compiled vs baseline)")
+    ap.add_argument("--judge-model", default=None, help="judge model (default: --model)")
     ap.add_argument("--out", default=None, help="write report to this path")
     args = ap.parse_args(argv)
 
@@ -177,16 +209,30 @@ def main(argv: list[str] | None = None) -> int:
     client = BudgetedClient(provider, max_usd=args.max_usd)
 
     comparisons: list[Comparison] = []
-    note = ""
-    try:
-        for name in names:
-            wf = WORKFLOWS[name]
+    notes: list[str] = []
+    for name in names:
+        wf = WORKFLOWS[name]
+        try:
             comparisons.append(
-                compare(wf, client, args.model, n_examples=args.examples, trials=args.trials)
+                compare(
+                    wf,
+                    client,
+                    args.model,
+                    n_examples=args.examples,
+                    trials=args.trials,
+                    judge=args.judge,
+                    judge_model=args.judge_model,
+                )
             )
-    except BudgetExceeded as e:
-        note = f"Run halted early by budget cap: {e}"
-        print(f"[BUDGET] {e}", file=sys.stderr)
+            print(f"[ok] {name} done (spend ${client.spent_usd:.4f})", file=sys.stderr)
+        except BudgetExceeded as e:
+            notes.append(f"Run halted by budget cap during '{name}': {e}")
+            print(f"[BUDGET] {e}", file=sys.stderr)
+            break  # stop spending immediately
+        except Exception as e:  # noqa: BLE001 - keep partial results on any failure
+            notes.append(f"Workflow '{name}' failed: {type(e).__name__}: {e}")
+            print(f"[ERROR] {name}: {e}", file=sys.stderr)
+    note = " | ".join(notes)
 
     report = format_report(
         comparisons, provider=args.provider, spent_usd=client.spent_usd, note=note

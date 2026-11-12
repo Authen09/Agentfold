@@ -4,7 +4,7 @@ the simulator — the real magnitude is what the live run measures.)"""
 
 from __future__ import annotations
 
-from agentfold.bench.harness import compare, run_compiled, run_separate
+from agentfold.bench.harness import _parse_verdict, compare, run_compiled, run_separate
 from agentfold.bench.workflows import WORKFLOWS, reflection_workflow
 from agentfold.llm.client import BudgetedClient
 from agentfold.llm.fake import FakeLLM
@@ -49,6 +49,24 @@ def test_fair_baseline_pays_no_cache_write(tmp_path) -> None:
     sep = run_separate(wf, wf.dataset[0], _client(tmp_path), MODEL)
     assert sep.usage.cache_write_tokens == 0
     assert sep.usage.cache_read_tokens == 0
+
+
+def test_parse_verdict() -> None:
+    assert _parse_verdict("FIRST") == "FIRST"
+    assert _parse_verdict("I think the second answer") == "SECOND"
+    assert _parse_verdict("EQUAL quality") == "EQUAL"
+    assert _parse_verdict("FIRST or SECOND?") == "UNCERTAIN"  # two tokens
+    assert _parse_verdict("no idea") == "UNCERTAIN"
+
+
+def test_compare_with_judge_populates_quality(tmp_path) -> None:
+    wf = reflection_workflow()
+    client = _client(tmp_path)
+    cmp = compare(wf, client, MODEL, n_examples=3, trials=1, judge=True)
+    # One judgement per example; counts sum to n_examples*trials.
+    assert cmp.n_judged == 3
+    assert set(cmp.quality) <= {"compiled_better", "equal", "compiled_worse", "uncertain"}
+    assert 0.0 <= cmp.quality_no_loss_pct <= 100.0
 
 
 def test_compiled_cheaper_input_than_separate(tmp_path) -> None:
