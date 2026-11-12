@@ -1,0 +1,188 @@
+"""Phase 1 measurement harness: original (separate calls) vs compiled (single
+cached conversation), comparing tokens, USD, and latency.
+
+Both modes pass ``cache=True`` so the baseline is treated fairly (it gets any
+caching it naturally can). The difference is structural:
+
+* **separate** — each step is an independent call. Each agent has its own system
+  (role) prompt and re-receives the task + all prior step outputs as fresh input.
+  Because each agent's prefix differs, the big shared context mostly cannot be
+  reused from cache. This is the multi-agent baseline the source paper describes.
+
+* **compiled** — one growing message list with a single stable system prefix;
+  each step appends its instruction and the model's reply. The prefix is
+  append-only, so each step after the first reads the prior turns from cache.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from ..llm.client import BudgetedClient
+from ..llm.pricing import cost_usd
+from ..llm.types import Usage
+from .workflows import Workflow
+
+
+@dataclass
+class RunResult:
+    """One execution of one workflow on one task, in one mode."""
+
+    mode: str
+    usage: Usage
+    latency_s: float
+    n_calls: int
+    outputs: list[str] = field(default_factory=list)
+
+
+def run_compiled(
+    wf: Workflow, task: str, client: BudgetedClient, model: str
+) -> RunResult:
+    messages: list[dict] = []
+    usage = Usage()
+    latency = 0.0
+    outputs: list[str] = []
+    for i, step in enumerate(wf.steps):
+        instruction = step.instruction.format(task=task)
+        if i == 0:
+            instruction = f"TASK:\n{task}\n\n{instruction}"
+        messages.append({"role": "user", "content": instruction})
+        resp = client.call(
+            model=model,
+            system=wf.system,
+            messages=messages,
+            cache=True,
+            label=f"{wf.name}/compiled/{step.label}",
+        )
+        messages.append({"role": "assistant", "content": resp.text})
+        usage = usage + resp.usage
+        latency += resp.latency_s
+        outputs.append(resp.text)
+    return RunResult("compiled", usage, latency, len(wf.steps), outputs)
+
+
+def run_separate(
+    wf: Workflow, task: str, client: BudgetedClient, model: str
+) -> RunResult:
+    usage = Usage()
+    latency = 0.0
+    prior: list[tuple[str, str]] = []
+    outputs: list[str] = []
+    for step in wf.steps:
+        ctx = f"TASK:\n{task}\n"
+        for label, out in prior:
+            ctx += f"\n[{label}]:\n{out}\n"
+        ctx += "\n" + step.instruction.format(task=task)
+        # Each agent is its own call with its own role system prompt.
+        step_system = f"{wf.system}\n\nYou are the '{step.label}' step."
+        resp = client.call(
+            model=model,
+            system=step_system,
+            messages=[{"role": "user", "content": ctx}],
+            cache=True,
+            label=f"{wf.name}/separate/{step.label}",
+        )
+        prior.append((step.label, resp.text))
+        usage = usage + resp.usage
+        latency += resp.latency_s
+        outputs.append(resp.text)
+    return RunResult("separate", usage, latency, len(wf.steps), outputs)
+
+
+@dataclass
+class ModeSummary:
+    mode: str
+    usage: Usage
+    cost_usd: float
+    latency_s: float
+    n_runs: int
+    n_calls: int
+
+    @property
+    def cost_per_run(self) -> float:
+        return self.cost_usd / self.n_runs if self.n_runs else 0.0
+
+
+@dataclass
+class Comparison:
+    workflow: str
+    model: str
+    n_examples: int
+    trials: int
+    separate: ModeSummary
+    compiled: ModeSummary
+
+    @property
+    def cost_savings_pct(self) -> float:
+        s = self.separate.cost_usd
+        return 100.0 * (s - self.compiled.cost_usd) / s if s else 0.0
+
+    @property
+    def input_token_savings_pct(self) -> float:
+        """Reduction in full-price (uncached) input tokens, compiled vs separate."""
+        s = self.separate.usage.input_tokens
+        c = self.compiled.usage.input_tokens
+        return 100.0 * (s - c) / s if s else 0.0
+
+
+def compare(
+    wf: Workflow,
+    client: BudgetedClient,
+    model: str,
+    *,
+    n_examples: int,
+    trials: int = 1,
+    reset_cache_between_examples: bool = True,
+) -> Comparison:
+    """Run both modes over n_examples x trials and aggregate.
+
+    ``reset_cache_between_examples`` matters only for FakeLLM (clears its
+    simulated cache so each example starts cold); the real provider ignores it.
+    """
+    tasks = wf.dataset[:n_examples]
+    acc: dict[str, dict[str, float]] = {
+        m: {"cost": 0.0, "latency": 0.0, "runs": 0.0, "calls": 0.0}
+        for m in ("separate", "compiled")
+    }
+    usages: dict[str, Usage] = {"separate": Usage(), "compiled": Usage()}
+
+    for _ in range(trials):
+        for task in tasks:
+            _maybe_reset(client, reset_cache_between_examples)
+            sep = run_separate(wf, task, client, model)
+            _maybe_reset(client, reset_cache_between_examples)
+            comp = run_compiled(wf, task, client, model)
+            for res in (sep, comp):
+                usages[res.mode] = usages[res.mode] + res.usage
+                acc[res.mode]["cost"] += cost_usd(model, res.usage, client.prices)
+                acc[res.mode]["latency"] += res.latency_s
+                acc[res.mode]["runs"] += 1
+                acc[res.mode]["calls"] += res.n_calls
+
+    def summ(mode: str) -> ModeSummary:
+        a = acc[mode]
+        return ModeSummary(
+            mode=mode,
+            usage=usages[mode],
+            cost_usd=a["cost"],
+            latency_s=a["latency"],
+            n_runs=int(a["runs"]),
+            n_calls=int(a["calls"]),
+        )
+
+    return Comparison(
+        workflow=wf.name,
+        model=model,
+        n_examples=len(tasks),
+        trials=trials,
+        separate=summ("separate"),
+        compiled=summ("compiled"),
+    )
+
+
+def _maybe_reset(client: BudgetedClient, enabled: bool) -> None:
+    if not enabled:
+        return
+    reset = getattr(client.provider, "reset_cache", None)
+    if callable(reset):
+        reset()
