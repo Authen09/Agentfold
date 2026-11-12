@@ -229,11 +229,18 @@ def compare(
     judge: bool = False,
     judge_model: str | None = None,
     judge_seed: int = 0,
+    output_sink: list[dict[str, str]] | None = None,
 ) -> Comparison:
     """Run both modes over n_examples x trials and aggregate.
 
     ``reset_cache_between_examples`` matters only for FakeLLM (clears its
     simulated cache so each example starts cold); the real provider ignores it.
+
+    ``output_sink`` (if given) receives one record per example with the task and
+    both modes' final outputs, so a separate pass can re-judge the *same* outputs
+    with a different (e.g. stronger, independent) judge model — isolating the
+    judge as the only variable. These records carry model content, so callers
+    must persist them outside the counts-only budget log.
     """
     tasks = wf.dataset[:n_examples]
     acc: dict[str, dict[str, float]] = {
@@ -261,12 +268,22 @@ def compare(
                 acc[res.mode]["latency"] += res.latency_s
                 acc[res.mode]["runs"] += 1
                 acc[res.mode]["calls"] += res.n_calls
-            if judge and sep.outputs and comp.outputs:
-                verdict = judge_quality(
-                    client, jmodel, task, sep.outputs[-1], comp.outputs[-1], rng,
-                    label=f"{wf.name}/judge",
-                )
-                quality[verdict] += 1
+            if sep.outputs and comp.outputs:
+                if output_sink is not None:
+                    output_sink.append(
+                        {
+                            "workflow": wf.name,
+                            "task": task,
+                            "baseline_out": sep.outputs[-1],
+                            "compiled_out": comp.outputs[-1],
+                        }
+                    )
+                if judge:
+                    verdict = judge_quality(
+                        client, jmodel, task, sep.outputs[-1], comp.outputs[-1], rng,
+                        label=f"{wf.name}/judge",
+                    )
+                    quality[verdict] += 1
 
     def summ(mode: str) -> ModeSummary:
         a = acc[mode]

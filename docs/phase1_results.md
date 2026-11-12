@@ -42,3 +42,19 @@ Measured average **input-cost savings** (the caching effect) across 3 workflow(s
 
 
 **Honest caveats:** (1) structural reproductions, not the exact tutorial graphs; (2) output-token counts differ between modes, so total-cost savings is partly a non-caching effect — input-cost savings is the clean number; (3) quality is LLM-judged, and when the judge model equals the measured model this is a weak self-judge (a stronger independent judge via --judge-model is better); (4) the cache discount, hence savings, varies by model; (5) results are noisy at small sample sizes. Any case with little/no savings or quality loss is reported above.
+
+## Follow-up: independent re-judge (does the quality drop survive a stronger judge?)
+
+The inline quality numbers above were Haiku judging Haiku — a weak self-judge. To test whether the apparent quality drop was a self-judge/length artifact or real, the *same* captured outputs were re-judged with an independent, stronger model (Sonnet 5.5) alongside Haiku, same randomization seed (so the judge model is the only variable). Full table: `docs/phase1_rejudge.md`.
+
+| Workflow | No-loss %, Haiku judge | No-loss %, Sonnet judge |
+|---|---|---|
+| reflection | 40% | 20% (but 19/30 "uncertain" — see note) |
+| collaboration | 3% | 3% |
+| plan_execute | 3% | 7% |
+
+**Verdict: the quality drop is real, not a self-judge artifact.** A stronger independent judge does **not** reverse it — compiled is still judged worse in the large majority of decided cases, decisively so for `collaboration` (Sonnet: 1 better / 17 worse) and `plan_execute` (1 better / 1 equal / 26 worse). `reflection` is the one ambiguous case: among Sonnet's *decided* verdicts it is roughly even (6 better / 5 worse), with many "uncertain".
+
+Note on Sonnet "uncertain": the judge's `max_tokens` was 16, which can truncate a verbose model before it commits to one of FIRST/SECOND/EQUAL, inflating the uncertain count; Sonnet's *decided* verdicts are the signal.
+
+**What this means for agentfold.** Naive compilation — collapsing several role-specialized agents (each with its own system prompt in the baseline) into one shared conversation — reliably cuts input cost (~+41%) but degrades output quality on 2 of 3 of these workflows. This is the central motivation for the rest of the project: the analyzer (Phase 3) must decide *when* compilation is safe rather than always compiling. The savings are real; applying them unconditionally is not safe. Equivalence, not just cheapness, is the bar.

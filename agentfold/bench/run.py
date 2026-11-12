@@ -270,6 +270,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="checkpoint path (default: runs/.phase1_checkpoint.<provider>.json)",
     )
+    ap.add_argument(
+        "--save-outputs",
+        default=None,
+        help="capture per-example final outputs to this JSON (for later re-judging; "
+        "contains model content, so use a gitignored path like runs/*.json)",
+    )
     args = ap.parse_args(argv)
 
     names = list(WORKFLOWS) if args.workflow == "all" else [args.workflow]
@@ -309,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
     comparisons: list[Comparison] = []
     completed: dict[str, Comparison] = dict(banked)
     notes: list[str] = []
+    output_sink: list[dict[str, str]] | None = [] if args.save_outputs else None
     for name in names:
         if name in banked:
             comparisons.append(banked[name])
@@ -324,6 +331,7 @@ def main(argv: list[str] | None = None) -> int:
                 trials=args.trials,
                 judge=args.judge,
                 judge_model=args.judge_model,
+                output_sink=output_sink,
             )
             comparisons.append(c)
             completed[name] = c
@@ -342,12 +350,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[ERROR] {name}: {e}", file=sys.stderr)
     note = " | ".join(notes)
 
+    if args.save_outputs and output_sink is not None:
+        outp = Path(args.save_outputs)
+        outp.parent.mkdir(parents=True, exist_ok=True)
+        outp.write_text(json.dumps(output_sink, indent=2), encoding="utf-8")
+        print(f"saved {len(output_sink)} output records to {outp}", file=sys.stderr)
+
     report = format_report(
         comparisons, provider=args.provider, spent_usd=client.spent_usd, note=note
     )
     if args.out:
-        from pathlib import Path
-
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(report, encoding="utf-8")
         print(f"wrote {args.out}")

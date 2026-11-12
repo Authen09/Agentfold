@@ -64,6 +64,22 @@ class AnthropicProvider:
 
             self._client = anthropic.Anthropic(timeout=timeout, max_retries=max_retries)
 
+    def _thinking_payload(self, model: str) -> dict[str, str]:
+        """Thinking config for this model.
+
+        ``thinking=True`` -> adaptive. ``thinking=False`` means "don't think
+        before responding", but the wire token differs by model: Haiku 5.5 takes
+        ``{"type": "disabled"}``, while Sonnet/Opus 5.5 reject that and require
+        ``{"type": "between_tools"}`` (they emit between-tool updates as thinking
+        blocks, so that is their no-pre-thinking mode). With no tools in play it
+        is effectively off either way.
+        """
+        if self.thinking:
+            return {"type": "adaptive"}
+        if model.startswith("claude-haiku"):
+            return {"type": "disabled"}
+        return {"type": "between_tools"}
+
     def complete(
         self,
         *,
@@ -83,7 +99,7 @@ class AnthropicProvider:
         if cache:
             # Auto-cache the last cacheable block (the growing prefix).
             kwargs["cache_control"] = {"type": "ephemeral"}
-        kwargs["thinking"] = {"type": "adaptive"} if self.thinking else {"type": "disabled"}
+        kwargs["thinking"] = self._thinking_payload(model)
 
         resp = self._client.messages.create(**kwargs)
 
