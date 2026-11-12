@@ -52,11 +52,22 @@ def test_fair_baseline_pays_no_cache_write(tmp_path) -> None:
 
 
 def test_parse_verdict() -> None:
+    # Bare-token fallback (terse replies).
     assert _parse_verdict("FIRST") == "FIRST"
     assert _parse_verdict("I think the second answer") == "SECOND"
     assert _parse_verdict("EQUAL quality") == "EQUAL"
-    assert _parse_verdict("FIRST or SECOND?") == "UNCERTAIN"  # two tokens
+    assert _parse_verdict("FIRST or SECOND?") == "UNCERTAIN"  # two tokens, no marker
     assert _parse_verdict("no idea") == "UNCERTAIN"
+
+
+def test_parse_verdict_marker_wins_over_prose() -> None:
+    # A VERDICT: marker is read even when the reasoning before it names both sides.
+    assert (
+        _parse_verdict("The FIRST is wordy; the SECOND is tighter.\nVERDICT: SECOND")
+        == "SECOND"
+    )
+    assert _parse_verdict("Both are close.\nVERDICT: EQUAL") == "EQUAL"
+    assert _parse_verdict("verdict: first") == "FIRST"  # case-insensitive
 
 
 def test_compare_with_judge_populates_quality(tmp_path) -> None:

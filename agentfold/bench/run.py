@@ -278,7 +278,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = ap.parse_args(argv)
 
-    names = list(WORKFLOWS) if args.workflow == "all" else [args.workflow]
+    if args.workflow == "all":
+        names = list(WORKFLOWS)
+    else:
+        names = [n.strip() for n in args.workflow.split(",") if n.strip()]
+    unknown = [n for n in names if n not in WORKFLOWS]
+    if unknown:
+        print(f"ERROR: unknown workflow(s): {', '.join(unknown)}", file=sys.stderr)
+        return 2
     ckpt_path = args.checkpoint or _default_checkpoint(args.provider)
     meta = {
         "provider": args.provider,

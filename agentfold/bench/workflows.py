@@ -126,11 +126,166 @@ def plan_execute_workflow() -> Workflow:
     )
 
 
+def rag_answer_workflow() -> Workflow:
+    """'Partial' pattern: retrieve facts -> answer -> ground-check -> finalize
+    (a RAG shape, but with the 'retrieved' facts produced inline, no vector store)."""
+    return Workflow(
+        name="rag_answer",
+        system=(
+            "A RETRIEVER lists relevant facts and an ANSWERER writes grounded "
+            "answers using only those facts. Be concise and concrete."
+        ),
+        steps=[
+            Step("retrieve", "RETRIEVER: list 5 facts a buyer needs to evaluate: {task}"),
+            Step("answer", "ANSWERER: write a 4-sentence answer using only those facts."),
+            Step("ground", "CHECKER: flag any sentence not supported by the listed facts."),
+            Step("finalize", "ANSWERER: produce the final grounded answer."),
+        ],
+        dataset=TOPICS,
+    )
+
+
+def router_solver_workflow() -> Workflow:
+    """'Partial' pattern: classify the problem, then a specialist solves it."""
+    return Workflow(
+        name="router_solver",
+        system=(
+            "A ROUTER classifies the dominant challenge, then a SPECIALIST solves "
+            "for that class. Keep every turn terse."
+        ),
+        steps=[
+            Step(
+                "classify",
+                "ROUTER: classify the dominant challenge for {task} as technical, "
+                "market, or regulatory. State the class and one reason.",
+            ),
+            Step("recommend", "SPECIALIST: give 3 recommendations for that challenge class."),
+            Step("detail", "SPECIALIST: detail the top recommendation in 3 sentences."),
+            Step("memo", "EDITOR: present it as a short action memo."),
+        ],
+        dataset=TOPICS,
+    )
+
+
+def map_reduce_summarize_workflow() -> Workflow:
+    """'Compilable' pattern: summarize separate aspects (map) then combine (reduce)."""
+    return Workflow(
+        name="map_reduce_summarize",
+        system=(
+            "Summarize one aspect per turn, then combine the summaries. Use tight "
+            "bullets; do not repeat earlier bullets."
+        ),
+        steps=[
+            Step("needs", "Summarize the USER NEEDS for: {task} in 2 bullets."),
+            Step("tech", "Summarize the TECHNICAL REQUIREMENTS in 2 bullets."),
+            Step("risks", "Summarize the TOP RISKS in 2 bullets."),
+            Step("reduce", "Combine the three summaries into one coherent overview."),
+            Step("polish", "Tighten the overview to 4 sentences."),
+        ],
+        dataset=TOPICS,
+    )
+
+
+def self_correct_extraction_workflow() -> Workflow:
+    """'Compilable' pattern (extraction-retries): extract -> validate -> correct."""
+    return Workflow(
+        name="self_correct_extraction",
+        system=(
+            "Extract a structured spec, then validate and correct it. Fields must "
+            "be specific and non-empty. Be precise."
+        ),
+        steps=[
+            Step(
+                "extract",
+                "Extract a spec for {task} with fields: name, target_user, "
+                "core_feature, success_metric.",
+            ),
+            Step("validate", "VALIDATOR: check each field is specific; list any problems."),
+            Step("correct", "Fix the flagged fields (leave good ones unchanged)."),
+            Step("finalize", "Output the final 4-field spec."),
+        ],
+        dataset=TOPICS,
+    )
+
+
+def research_report_workflow() -> Workflow:
+    """'Partial' pattern: outline -> write sections -> review (a research shape)."""
+    return Workflow(
+        name="research_report",
+        system=(
+            "Produce a short structured brief: outline first, then write each "
+            "section, then review. Build on prior turns; keep sections tight."
+        ),
+        steps=[
+            Step("outline", "Outline a 3-section brief for: {task} (name the sections)."),
+            Step("sec1", "Write section 1 in 3 sentences."),
+            Step("sec2", "Write section 2 in 3 sentences."),
+            Step("sec3", "Write section 3 in 3 sentences."),
+            Step("review", "Review for gaps and give the final polished brief."),
+        ],
+        dataset=TOPICS,
+    )
+
+
+def debate_resolve_workflow() -> Workflow:
+    """'Partial' pattern: advocate vs. skeptic, then a judge resolves."""
+    return Workflow(
+        name="debate_resolve",
+        system=(
+            "An ADVOCATE and a SKEPTIC argue a decision, then a JUDGE resolves it. "
+            "Each turn is short and non-repetitive."
+        ),
+        steps=[
+            Step("pro", "ADVOCATE: the 3 strongest reasons to build {task}."),
+            Step("con", "SKEPTIC: the 3 strongest reasons NOT to build it."),
+            Step("rebut", "ADVOCATE: rebut the skeptic's single strongest point."),
+            Step("verdict", "JUDGE: weigh both sides; give a go/no-go with one reason."),
+        ],
+        dataset=TOPICS,
+    )
+
+
+def code_review_fix_workflow() -> Workflow:
+    """'Partial' pattern: propose an artifact -> review -> revise (no code exec)."""
+    return Workflow(
+        name="code_review_fix",
+        system=(
+            "Propose a simple data model, then review and revise it. Entities must "
+            "be concrete. Keep each turn brief."
+        ),
+        steps=[
+            Step("design", "Propose a data model (3-5 entities) for: {task}."),
+            Step("review", "REVIEWER: find 3 design flaws or missing entities."),
+            Step("revise", "Revise the data model to fix them."),
+            Step("finalize", "Give the final entity list, one line each."),
+        ],
+        dataset=TOPICS,
+    )
+
+
 WORKFLOWS = {
     wf.name: wf
     for wf in (
         reflection_workflow(),
         collaboration_workflow(),
         plan_execute_workflow(),
+        rag_answer_workflow(),
+        router_solver_workflow(),
+        map_reduce_summarize_workflow(),
+        self_correct_extraction_workflow(),
+        research_report_workflow(),
+        debate_resolve_workflow(),
+        code_review_fix_workflow(),
     )
 }
+
+# The 7 workflows added in the second measurement batch (30 examples each).
+BATCH2 = [
+    "rag_answer",
+    "router_solver",
+    "map_reduce_summarize",
+    "self_correct_extraction",
+    "research_report",
+    "debate_resolve",
+    "code_review_fix",
+]

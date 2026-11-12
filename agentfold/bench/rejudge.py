@@ -42,7 +42,9 @@ def _build_provider(name: str) -> Provider:
     if name == "anthropic":
         from ..llm.anthropic import AnthropicProvider
 
-        return AnthropicProvider(max_tokens=16, effort="low", thinking=False)
+        # Enough budget for one short reasoning sentence + the VERDICT line; a
+        # too-small cap (16) truncated verbose judges (Sonnet) into UNCERTAIN.
+        return AnthropicProvider(max_tokens=80, effort="low", thinking=False)
     raise ValueError(f"unknown provider: {name}")
 
 

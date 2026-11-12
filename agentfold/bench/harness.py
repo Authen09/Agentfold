@@ -26,8 +26,24 @@ from .workflows import Workflow
 
 
 def _parse_verdict(text: str) -> str:
-    """Parse a judge reply into FIRST / SECOND / EQUAL / UNCERTAIN."""
+    """Parse a judge reply into FIRST / SECOND / EQUAL / UNCERTAIN.
+
+    Prefers an explicit ``VERDICT: <X>`` marker, so a model that reasons in prose
+    first (Sonnet tends to) still yields a clean verdict instead of UNCERTAIN —
+    the marker is read regardless of any keywords in the reasoning before it.
+    Falls back to a lone bare keyword for terse replies.
+    """
     up = text.upper()
+    if "VERDICT:" in up:
+        after = up.split("VERDICT:", 1)[1]
+        best: str | None = None
+        best_pos = len(after) + 1
+        for tok in ("FIRST", "SECOND", "EQUAL"):
+            pos = after.find(tok)
+            if pos != -1 and pos < best_pos:
+                best, best_pos = tok, pos
+        if best is not None:
+            return best
     hits = [tok for tok in ("FIRST", "SECOND", "EQUAL") if tok in up]
     return hits[0] if len(hits) == 1 else "UNCERTAIN"
 
@@ -55,13 +71,14 @@ def judge_quality(
     system = (
         "You are a strict evaluator comparing two answers to the same task. "
         "Judge overall quality: correctness, usefulness, completeness, concision. "
-        "Reply with EXACTLY one word: FIRST, SECOND, or EQUAL."
+        "Give at most one short sentence of reasoning, then end your reply with a "
+        "line of exactly 'VERDICT: FIRST', 'VERDICT: SECOND', or 'VERDICT: EQUAL'."
     )
     user = (
         f"TASK:\n{task}\n\n=== FIRST ANSWER ===\n{first}\n\n"
         f"=== SECOND ANSWER ===\n{second}\n\n"
-        "Which answer is higher quality? Reply with exactly one word: "
-        "FIRST, SECOND, or EQUAL."
+        "Which answer is higher quality? End with a line: "
+        "VERDICT: FIRST | SECOND | EQUAL."
     )
     resp = client.call(
         model=judge_model,

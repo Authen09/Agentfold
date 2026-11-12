@@ -101,6 +101,43 @@ def test_no_resume_ignores_checkpoint(tmp_path) -> None:
     assert Path(cp).exists()
 
 
+def test_comma_separated_workflow_selection(tmp_path) -> None:
+    """--workflow a,b runs exactly those two; an unknown name errors."""
+    out = tmp_path / "out.md"
+    rc = main(
+        [
+            "--provider", "fake", "--model", MODEL,
+            "--workflow", "rag_answer,debate_resolve", "--examples", "1", "--trials", "1",
+            "--checkpoint", str(tmp_path / "cp.json"), "--out", str(out),
+        ]
+    )
+    assert rc == 0
+    report = out.read_text()
+    assert "rag_answer" in report and "debate_resolve" in report
+    assert "reflection" not in report  # not selected
+
+    rc_bad = main(
+        [
+            "--provider", "fake", "--workflow", "nope_not_real",
+            "--checkpoint", str(tmp_path / "cp2.json"), "--out", str(tmp_path / "o2.md"),
+        ]
+    )
+    assert rc_bad == 2
+
+
+def test_all_ten_workflows_run_offline(tmp_path) -> None:
+    """Every registered workflow (incl. the 7 new) runs end-to-end under FakeLLM."""
+    from agentfold.bench.harness import compare
+    from agentfold.bench.workflows import WORKFLOWS
+
+    assert len(WORKFLOWS) == 10
+    for name, wf in WORKFLOWS.items():
+        client = BudgetedClient(FakeLLM(), max_usd=1000.0, log_path=tmp_path / f"{name}.jsonl")
+        cmp = compare(wf, client, MODEL, n_examples=2, trials=1)
+        assert cmp.compiled.usage.cache_read_tokens > cmp.separate.usage.cache_read_tokens, name
+        assert cmp.cost_savings_pct > 0, name
+
+
 def test_resume_ignores_stale_meta(tmp_path) -> None:
     """A banked workflow computed under different params must NOT be reused."""
     cp = tmp_path / "cp.json"
