@@ -23,3 +23,6 @@ dist/
 .vscode/
 .idea/
 .DS_Store
+
+# PDFs (docs exports / build artifacts) - keep out of git
+*.pdf
