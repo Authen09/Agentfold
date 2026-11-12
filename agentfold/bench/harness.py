@@ -71,13 +71,14 @@ def judge_quality(
     system = (
         "You are a strict evaluator comparing two answers to the same task. "
         "Judge overall quality: correctness, usefulness, completeness, concision. "
-        "Give at most one short sentence of reasoning, then end your reply with a "
-        "line of exactly 'VERDICT: FIRST', 'VERDICT: SECOND', or 'VERDICT: EQUAL'."
+        "Your reply MUST BEGIN with a line of exactly 'VERDICT: FIRST', "
+        "'VERDICT: SECOND', or 'VERDICT: EQUAL' (the verdict first, before any "
+        "reasoning). You may add one short sentence after it, or nothing."
     )
     user = (
         f"TASK:\n{task}\n\n=== FIRST ANSWER ===\n{first}\n\n"
         f"=== SECOND ANSWER ===\n{second}\n\n"
-        "Which answer is higher quality? End with a line: "
+        "Which answer is higher quality? Begin your reply with: "
         "VERDICT: FIRST | SECOND | EQUAL."
     )
     resp = client.call(
