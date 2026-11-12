@@ -30,6 +30,8 @@ class AnthropicProvider:
         max_tokens: int = 512,
         effort: str = "low",
         thinking: bool = False,
+        timeout: float = 120.0,
+        max_retries: int = 4,
         client: Any = None,
     ) -> None:
         """Create a live Anthropic provider.
@@ -41,18 +43,26 @@ class AnthropicProvider:
         thinking: if False, send thinking disabled (allowed on Haiku 5.5 at
             effort <= high) to cut output-token cost and variance; if True, use
             adaptive thinking.
+        timeout: per-request timeout in seconds. A stuck/dropped connection
+            aborts after this instead of hanging forever (the SDK default is
+            600s, which lets a stall block a batch run for ten minutes a call).
+        max_retries: SDK automatic retries (exponential backoff) on timeout /
+            connection / 429 / 5xx. With a short ``timeout`` this turns a transient
+            network stall into a brief pause rather than a dead run.
         client: inject a pre-built SDK client (tests); otherwise one is created,
             which requires the ``anthropic`` package and credentials.
         """
         self.max_tokens = max_tokens
         self.effort = effort
         self.thinking = thinking
+        self.timeout = timeout
+        self.max_retries = max_retries
         if client is not None:
             self._client = client
         else:
             import anthropic  # lazy: only needed for a live provider
 
-            self._client = anthropic.Anthropic()
+            self._client = anthropic.Anthropic(timeout=timeout, max_retries=max_retries)
 
     def complete(
         self,

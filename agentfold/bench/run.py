@@ -14,15 +14,17 @@ partial report is still written.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
 from ..llm.client import BudgetedClient
 from ..llm.fake import FakeLLM
-from ..llm.types import BudgetExceeded, Provider
-from .harness import Comparison, compare
+from ..llm.types import BudgetExceeded, Provider, Usage
+from .harness import Comparison, ModeSummary, compare
 from .workflows import WORKFLOWS
 
 
@@ -44,6 +46,73 @@ def load_env_file(path: str = ".env") -> None:
         val = val.strip().strip('"').strip("'")
         if key and key not in os.environ:
             os.environ[key] = val
+
+
+def comparison_to_dict(c: Comparison) -> dict:
+    """Serialize a Comparison to a plain JSON-safe dict (nested dataclasses too)."""
+    return asdict(c)
+
+
+def comparison_from_dict(d: dict) -> Comparison:
+    """Rebuild a Comparison from :func:`comparison_to_dict` output."""
+
+    def _ms(m: dict) -> ModeSummary:
+        return ModeSummary(
+            mode=m["mode"],
+            usage=Usage(**m["usage"]),
+            input_cost_usd=m["input_cost_usd"],
+            output_cost_usd=m["output_cost_usd"],
+            latency_s=m["latency_s"],
+            n_runs=m["n_runs"],
+            n_calls=m["n_calls"],
+        )
+
+    return Comparison(
+        workflow=d["workflow"],
+        model=d["model"],
+        n_examples=d["n_examples"],
+        trials=d["trials"],
+        separate=_ms(d["separate"]),
+        compiled=_ms(d["compiled"]),
+        quality=dict(d.get("quality", {})),
+    )
+
+
+def load_checkpoint(path: str | Path) -> dict:
+    """Load a checkpoint file, or return an empty shell if absent/corrupt."""
+    p = Path(path)
+    if not p.exists():
+        return {"meta": {}, "workflows": {}}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        data.setdefault("meta", {})
+        data.setdefault("workflows", {})
+        return data
+    except (json.JSONDecodeError, OSError):
+        return {"meta": {}, "workflows": {}}
+
+
+def save_checkpoint(
+    path: str | Path, meta: dict, comparisons_by_name: dict[str, Comparison]
+) -> None:
+    """Atomically write the checkpoint (meta + one entry per completed workflow).
+
+    Written after each workflow so a later stall/kill never loses finished work;
+    a --resume restart reads it back. Contains only token counts, costs, and
+    quality tallies — never prompt or response content."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "meta": meta,
+        "workflows": {k: comparison_to_dict(v) for k, v in comparisons_by_name.items()},
+    }
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    tmp.replace(p)
+
+
+def _default_checkpoint(provider: str) -> str:
+    return f"runs/.phase1_checkpoint.{provider}.json"
 
 
 def _build_provider(name: str, model: str) -> Provider:
@@ -191,9 +260,38 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--judge", action="store_true", help="LLM-judge quality (compiled vs baseline)")
     ap.add_argument("--judge-model", default=None, help="judge model (default: --model)")
     ap.add_argument("--out", default=None, help="write report to this path")
+    ap.add_argument(
+        "--resume",
+        action="store_true",
+        help="reuse any matching workflow already banked in the checkpoint",
+    )
+    ap.add_argument(
+        "--checkpoint",
+        default=None,
+        help="checkpoint path (default: runs/.phase1_checkpoint.<provider>.json)",
+    )
     args = ap.parse_args(argv)
 
     names = list(WORKFLOWS) if args.workflow == "all" else [args.workflow]
+    ckpt_path = args.checkpoint or _default_checkpoint(args.provider)
+    meta = {
+        "provider": args.provider,
+        "model": args.model,
+        "examples": args.examples,
+        "trials": args.trials,
+    }
+    banked: dict[str, Comparison] = {}
+    if args.resume:
+        saved = load_checkpoint(ckpt_path)
+        if saved["meta"] == meta:
+            for nm, cd in saved["workflows"].items():
+                banked[nm] = comparison_from_dict(cd)
+        elif saved["workflows"]:
+            print(
+                "[resume] checkpoint params differ from this run; ignoring banked "
+                "results and recomputing.",
+                file=sys.stderr,
+            )
 
     if args.provider == "anthropic":
         load_env_file(".env")
@@ -209,22 +307,32 @@ def main(argv: list[str] | None = None) -> int:
     client = BudgetedClient(provider, max_usd=args.max_usd)
 
     comparisons: list[Comparison] = []
+    completed: dict[str, Comparison] = dict(banked)
     notes: list[str] = []
     for name in names:
+        if name in banked:
+            comparisons.append(banked[name])
+            print(f"[cached] {name} reused from checkpoint (no spend)", file=sys.stderr)
+            continue
         wf = WORKFLOWS[name]
         try:
-            comparisons.append(
-                compare(
-                    wf,
-                    client,
-                    args.model,
-                    n_examples=args.examples,
-                    trials=args.trials,
-                    judge=args.judge,
-                    judge_model=args.judge_model,
-                )
+            c = compare(
+                wf,
+                client,
+                args.model,
+                n_examples=args.examples,
+                trials=args.trials,
+                judge=args.judge,
+                judge_model=args.judge_model,
             )
-            print(f"[ok] {name} done (spend ${client.spent_usd:.4f})", file=sys.stderr)
+            comparisons.append(c)
+            completed[name] = c
+            # Bank immediately so a later stall/kill never loses this workflow.
+            save_checkpoint(ckpt_path, meta, completed)
+            print(
+                f"[ok] {name} done (spend ${client.spent_usd:.4f}; banked to {ckpt_path})",
+                file=sys.stderr,
+            )
         except BudgetExceeded as e:
             notes.append(f"Run halted by budget cap during '{name}': {e}")
             print(f"[BUDGET] {e}", file=sys.stderr)
