@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from ..llm.client import BudgetedClient
-from ..llm.pricing import cost_usd
+from ..llm.pricing import cost_breakdown
 from ..llm.types import Usage
 from .workflows import Workflow
 
@@ -62,8 +62,16 @@ def run_compiled(
 
 
 def run_separate(
-    wf: Workflow, task: str, client: BudgetedClient, model: str
+    wf: Workflow, task: str, client: BudgetedClient, model: str, *, cache: bool = False
 ) -> RunResult:
+    """Naive multi-agent baseline: each step is an independent call that
+    re-sends the task + all prior outputs as fresh input.
+
+    ``cache`` defaults to False for a *fair* baseline: these per-agent prefixes
+    diverge, so caching them only incurs cache-write premiums that are never read
+    back (it makes the baseline more expensive, not less). Set True only to study
+    that (worse) variant.
+    """
     usage = Usage()
     latency = 0.0
     prior: list[tuple[str, str]] = []
@@ -79,7 +87,7 @@ def run_separate(
             model=model,
             system=step_system,
             messages=[{"role": "user", "content": ctx}],
-            cache=True,
+            cache=cache,
             label=f"{wf.name}/separate/{step.label}",
         )
         prior.append((step.label, resp.text))
@@ -93,10 +101,15 @@ def run_separate(
 class ModeSummary:
     mode: str
     usage: Usage
-    cost_usd: float
+    input_cost_usd: float
+    output_cost_usd: float
     latency_s: float
     n_runs: int
     n_calls: int
+
+    @property
+    def cost_usd(self) -> float:
+        return self.input_cost_usd + self.output_cost_usd
 
     @property
     def cost_per_run(self) -> float:
@@ -114,8 +127,18 @@ class Comparison:
 
     @property
     def cost_savings_pct(self) -> float:
+        """Total-cost savings (input + output). Note: output-token differences
+        between modes are a confound; see input_cost_savings_pct for the clean
+        caching metric."""
         s = self.separate.cost_usd
         return 100.0 * (s - self.compiled.cost_usd) / s if s else 0.0
+
+    @property
+    def input_cost_savings_pct(self) -> float:
+        """Input-side cost savings only — the clean measure of the caching effect,
+        free of output-token confounds."""
+        s = self.separate.input_cost_usd
+        return 100.0 * (s - self.compiled.input_cost_usd) / s if s else 0.0
 
     @property
     def input_token_savings_pct(self) -> float:
@@ -141,7 +164,7 @@ def compare(
     """
     tasks = wf.dataset[:n_examples]
     acc: dict[str, dict[str, float]] = {
-        m: {"cost": 0.0, "latency": 0.0, "runs": 0.0, "calls": 0.0}
+        m: {"in_cost": 0.0, "out_cost": 0.0, "latency": 0.0, "runs": 0.0, "calls": 0.0}
         for m in ("separate", "compiled")
     }
     usages: dict[str, Usage] = {"separate": Usage(), "compiled": Usage()}
@@ -154,7 +177,9 @@ def compare(
             comp = run_compiled(wf, task, client, model)
             for res in (sep, comp):
                 usages[res.mode] = usages[res.mode] + res.usage
-                acc[res.mode]["cost"] += cost_usd(model, res.usage, client.prices)
+                in_cost, out_cost = cost_breakdown(model, res.usage, client.prices)
+                acc[res.mode]["in_cost"] += in_cost
+                acc[res.mode]["out_cost"] += out_cost
                 acc[res.mode]["latency"] += res.latency_s
                 acc[res.mode]["runs"] += 1
                 acc[res.mode]["calls"] += res.n_calls
@@ -164,7 +189,8 @@ def compare(
         return ModeSummary(
             mode=mode,
             usage=usages[mode],
-            cost_usd=a["cost"],
+            input_cost_usd=a["in_cost"],
+            output_cost_usd=a["out_cost"],
             latency_s=a["latency"],
             n_runs=int(a["runs"]),
             n_calls=int(a["calls"]),

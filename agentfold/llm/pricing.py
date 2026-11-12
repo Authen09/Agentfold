@@ -35,16 +35,27 @@ PRICES: dict[str, ModelPrice] = {
 _PER_TOKEN = 1_000_000.0
 
 
-def cost_usd(model: str, usage: Usage, prices: dict[str, ModelPrice] | None = None) -> float:
-    """Compute the USD cost of one call's usage under the price table.
+def cost_breakdown(
+    model: str, usage: Usage, prices: dict[str, ModelPrice] | None = None
+) -> tuple[float, float]:
+    """Return (input_cost_usd, output_cost_usd) for one call's usage.
 
-    Raises KeyError for an unknown model rather than guessing a price.
+    Splitting them lets the harness isolate the caching effect (input side) from
+    output-token differences between modes, which are a confound. Raises KeyError
+    for an unknown model rather than guessing a price.
     """
     table = prices if prices is not None else PRICES
     p = table[model]
-    return (
+    input_cost = (
         usage.input_tokens * p.input
         + usage.cache_read_tokens * p.cache_read
         + usage.cache_write_tokens * p.cache_write
-        + usage.output_tokens * p.output
     ) / _PER_TOKEN
+    output_cost = usage.output_tokens * p.output / _PER_TOKEN
+    return input_cost, output_cost
+
+
+def cost_usd(model: str, usage: Usage, prices: dict[str, ModelPrice] | None = None) -> float:
+    """Total USD cost of one call's usage (input + output)."""
+    i, o = cost_breakdown(model, usage, prices)
+    return i + o

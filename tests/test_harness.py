@@ -42,6 +42,15 @@ def test_compiled_caches_prefix_separate_does_not(tmp_path) -> None:
     assert sep.usage.cache_read_tokens == 0
 
 
+def test_fair_baseline_pays_no_cache_write(tmp_path) -> None:
+    """The default separate baseline must not incur cache-write premiums for
+    caches it never reads back (that would unfairly inflate its cost)."""
+    wf = reflection_workflow()
+    sep = run_separate(wf, wf.dataset[0], _client(tmp_path), MODEL)
+    assert sep.usage.cache_write_tokens == 0
+    assert sep.usage.cache_read_tokens == 0
+
+
 def test_compiled_cheaper_input_than_separate(tmp_path) -> None:
     """Across all three workflows, compiled should move input tokens from
     full-price input into cache reads, lowering effective input cost."""

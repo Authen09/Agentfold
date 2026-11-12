@@ -82,50 +82,67 @@ def format_report(
 
     lines.append("## Results\n")
     lines.append(
-        "| Workflow | Mode | Input (uncached) | Cache read | Output "
-        "| Cost (USD) | $/run | Latency (s) |"
+        "| Workflow | Mode | Input tok | Cache read | Output tok "
+        "| Input $ | Output $ | Total $ | Latency (s) |"
     )
-    lines.append("|---|---|---|---|---|---|---|---|")
+    lines.append("|---|---|---|---|---|---|---|---|---|")
     for c in comparisons:
         for ms in (c.separate, c.compiled):
             lines.append(
                 f"| {c.workflow} | {ms.mode} | {_fmt_int(ms.usage.input_tokens)} | "
                 f"{_fmt_int(ms.usage.cache_read_tokens)} | {_fmt_int(ms.usage.output_tokens)} | "
-                f"{ms.cost_usd:.5f} | {ms.cost_per_run:.5f} | {ms.latency_s:.2f} |"
+                f"{ms.input_cost_usd:.5f} | {ms.output_cost_usd:.5f} | {ms.cost_usd:.5f} | "
+                f"{ms.latency_s:.2f} |"
             )
     lines.append("")
 
     lines.append("## Savings (compiled vs separate)\n")
-    lines.append("| Workflow | Examples×Trials | Cost savings | Uncached-input savings |")
-    lines.append("|---|---|---|---|")
+    lines.append(
+        "**Input-cost savings** is the clean measure of the caching effect. "
+        "**Total-cost savings** also reflects any output-token differences between "
+        "modes, which are a confound (the compiled run can generate more or fewer "
+        "output tokens than the baseline).\n"
+    )
+    lines.append(
+        "| Workflow | Examples×Trials | Input-cost savings | Total-cost savings "
+        "| Uncached-input-token savings |"
+    )
+    lines.append("|---|---|---|---|---|")
     for c in comparisons:
         lines.append(
-            f"| {c.workflow} | {c.n_examples}×{c.trials} | {c.cost_savings_pct:+.1f}% | "
+            f"| {c.workflow} | {c.n_examples}×{c.trials} | "
+            f"{c.input_cost_savings_pct:+.1f}% | {c.cost_savings_pct:+.1f}% | "
             f"{c.input_token_savings_pct:+.1f}% |"
         )
     lines.append("")
 
     lines.append("## Conclusion\n")
     if comparisons:
-        avg = sum(c.cost_savings_pct for c in comparisons) / len(comparisons)
-        best = max(comparisons, key=lambda c: c.cost_savings_pct)
-        worst = min(comparisons, key=lambda c: c.cost_savings_pct)
+        avg_in = sum(c.input_cost_savings_pct for c in comparisons) / len(comparisons)
+        avg_tot = sum(c.cost_savings_pct for c in comparisons) / len(comparisons)
+        best = max(comparisons, key=lambda c: c.input_cost_savings_pct)
+        worst = min(comparisons, key=lambda c: c.input_cost_savings_pct)
         verb = "SIMULATED" if simulated else "Measured"
         lines.append(
-            f"{verb} average cost savings across {len(comparisons)} workflow(s): "
-            f"**{avg:+.1f}%** (best: {best.workflow} {best.cost_savings_pct:+.1f}%; "
-            f"worst: {worst.workflow} {worst.cost_savings_pct:+.1f}%). "
+            f"{verb} average **input-cost savings** (the caching effect) across "
+            f"{len(comparisons)} workflow(s): **{avg_in:+.1f}%** "
+            f"(best: {best.workflow} {best.input_cost_savings_pct:+.1f}%; "
+            f"worst: {worst.workflow} {worst.input_cost_savings_pct:+.1f}%). "
+            f"Average total-cost savings (incl. output differences): {avg_tot:+.1f}%. "
             "Savings come from the compiled single conversation reading its growing "
-            "prefix from cache, where the separate-agent baseline re-sends overlapping "
-            "context at full input price. "
+            "prefix from cache; the baseline (separate agents, no cross-call caching) "
+            "re-sends overlapping context at full input price."
         )
         if not simulated:
             lines.append(
-                "\n\n**Honest caveats:** these are structural reproductions, not the "
-                "exact tutorial graphs; quality equivalence is not yet graded here (a "
-                "follow-up LLM-judge pass is needed); and the cache-read discount — "
-                "hence the savings — varies by model. Cases with little or no savings, "
-                "or any quality loss, must be reported here once the judge runs."
+                "\n\n**Honest caveats:** (1) these are structural reproductions, not "
+                "the exact tutorial graphs; (2) output-token counts differ between "
+                "modes, so total-cost savings is partly a non-caching effect — "
+                "input-cost savings is the clean number; (3) quality equivalence is "
+                "not yet graded (an LLM-judge pass is the next step); (4) the cache "
+                "discount, hence savings, varies by model; (5) small example/trial "
+                "counts are noisy. Any case with little/no savings or quality loss "
+                "must be reported here."
             )
     else:
         lines.append("No comparisons completed.")
