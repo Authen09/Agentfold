@@ -342,6 +342,7 @@ def import_graph(app: Any, *, trace_inputs: list[Any] | None = None) -> Workflow
     # --- conditional edges (branches) --------------------------------------
     provenance: dict[str, str] = {}
     coverage: dict[str, dict[str, Any]] = {}
+    pathmap: dict[str, dict[str, str]] = {}
     branches = getattr(builder, "branches", {})
     compiled_for_trace: Any = None
     trace = None
@@ -357,6 +358,9 @@ def import_graph(app: Any, *, trace_inputs: list[Any] | None = None) -> Workflow
             if _END in ends.values():
                 finish.add(src)
             provenance[src] = "static"
+            # Keep the router's label->node map so the runtime can resolve the
+            # router's return value (a path-map key) to the actual target node.
+            pathmap[src] = dict(ends)
         else:
             # No static path map: discover targets from real runs, if we can.
             if trace_inputs:
@@ -410,6 +414,8 @@ def import_graph(app: Any, *, trace_inputs: list[Any] | None = None) -> Workflow
     )
     if coverage:
         wf.meta["router_coverage"] = coverage
+    if pathmap:
+        wf.meta["router_pathmap"] = pathmap
     if implicit_finish:
         wf.meta["implicit_finish"] = implicit_finish
     if trace is not None and trace.errors:
