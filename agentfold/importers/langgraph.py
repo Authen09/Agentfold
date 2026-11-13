@@ -20,7 +20,19 @@ What raises UnsupportedGraph in v0.1:
     parallel branches are a non-goal;
   - a missing or ambiguous (conditional / fan-out) entry point;
   - a node that is itself a compiled subgraph;
-  - a node using ``Command(goto=...)`` dynamic routing (``spec.ends`` set).
+  - a node using ``Command(goto=...)`` dynamic routing *with type hints*
+    (``spec.ends`` is populated by LangGraph).
+
+Terminal nodes and one blind spot:
+  - A node with no outgoing edge is treated as an implicit finish (LangGraph
+    terminates it at END); it is recorded in ``finish`` and listed in
+    ``meta["implicit_finish"]``, never silently dropped.
+  - The single construct this importer cannot see is a ``Command(goto=...)``
+    node written *without* a return type hint: LangGraph records neither edges
+    nor ``spec.ends`` for it, so by static inspection it is indistinguishable
+    from a true terminal and is imported as an (implicit) finish. The fix on the
+    user's side is a typed return (``-> Command[Literal[...]]``), which we then
+    correctly refuse.
 """
 
 from __future__ import annotations
@@ -231,6 +243,19 @@ def import_graph(app: Any, *, trace_inputs: list[Any] | None = None) -> Workflow
 
         edges.append(Edge(src=src, dst=None, router=router, targets=targets))
 
+    # A node with no outgoing edge (static or conditional) is not dropped:
+    # LangGraph terminates such a node implicitly at END, so we record it as a
+    # finish node rather than silently leaving its control flow unaccounted for.
+    # (A Command(goto) node WITH type hints is refused earlier via spec.ends; an
+    # UN-hinted Command router is indistinguishable from a true terminal by
+    # static inspection — LangGraph records nothing about it — and is the one
+    # construct this importer cannot see. Typed Command returns are detectable.)
+    routed = {e.src for e in edges}
+    implicit_finish = sorted(
+        nid for nid in nodes if nid not in routed and nid not in finish
+    )
+    finish.update(implicit_finish)
+
     wf = Workflow(
         nodes=nodes,
         edges=edges,
@@ -242,6 +267,8 @@ def import_graph(app: Any, *, trace_inputs: list[Any] | None = None) -> Workflow
             "router_provenance": provenance,
         },
     )
+    if implicit_finish:
+        wf.meta["implicit_finish"] = implicit_finish
     if trace is not None and trace.errors:
         wf.meta["trace_errors"] = trace.errors
     wf.validate()

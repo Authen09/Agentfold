@@ -9,7 +9,7 @@ Covers the three acceptance tests from PROJECT.md section 6, Phase 2:
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 import pytest
 
@@ -18,6 +18,7 @@ from agentfold.ir import UnsupportedGraph
 
 langgraph = pytest.importorskip("langgraph.graph")
 from langgraph.graph import END, START, StateGraph  # noqa: E402
+from langgraph.types import Command  # noqa: E402
 
 from examples.graphs import branching, dynamic_router, linear  # noqa: E402
 
@@ -144,6 +145,41 @@ def test_subgraph_node_raises() -> None:
     outer.add_edge("sub", END)
     with pytest.raises(UnsupportedGraph, match="subgraph"):
         import_graph(outer.compile())
+
+
+def test_typed_command_goto_node_raises() -> None:
+    def router_node(s: _S) -> Command[Literal["a", "b"]]:
+        return Command(goto="a" if s.get("x", 0) > 0 else "b")
+
+    g = StateGraph(_S)
+    g.add_node("router_node", router_node)
+    g.add_node("a", _n)
+    g.add_node("b", _n)
+    g.add_edge(START, "router_node")
+    g.add_edge("a", END)
+    g.add_edge("b", END)
+    with pytest.raises(UnsupportedGraph, match="Command"):
+        import_graph(g.compile())
+
+
+# --- terminal nodes: implicit END, never silently dropped --------------------
+
+
+def test_node_without_outgoing_edge_becomes_implicit_finish() -> None:
+    # 'dead' has no outgoing edge; LangGraph terminates it at END. The importer
+    # must record it as a finish node, not drop it.
+    g = StateGraph(_S)
+    g.add_node("start", _n)
+    g.add_node("dead", _n)
+    g.add_edge(START, "start")
+    g.add_edge("start", "dead")
+    wf = import_graph(g.compile())
+    assert "dead" in wf.finish
+    assert wf.meta["implicit_finish"] == ["dead"]
+    # every node is either routed onward or a finish point — nothing stranded
+    routed = {e.src for e in wf.edges}
+    for nid in wf.nodes:
+        assert nid in routed or nid in wf.finish
 
 
 # --- load_graph helper -------------------------------------------------------
