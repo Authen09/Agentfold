@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .pricing import ModelPrice, cost_usd
-from .types import BudgetExceeded, LLMResponse, Message, Provider
+from .types import BudgetExceeded, LLMResponse, Message, Provider, Usage
 
 DEFAULT_MAX_USD = 5.00
 
@@ -52,6 +52,7 @@ class BudgetedClient:
         self.prices = prices
         self.spent_usd: float = 0.0
         self.n_calls: int = 0
+        self.usage_total: Usage = Usage()  # token totals across all calls
         self._log_path = Path(log_path) if log_path is not None else _default_log_path()
         self._log_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -87,6 +88,7 @@ class BudgetedClient:
         call_cost = cost_usd(model, resp.usage, self.prices)
         self.spent_usd += call_cost
         self.n_calls += 1
+        self.usage_total = self.usage_total + resp.usage
         self._log(model=model, label=label, resp=resp, call_cost=call_cost)
 
         # Post-call trip: a completed call that pushed us over the cap halts the run.

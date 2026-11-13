@@ -99,3 +99,40 @@ def test_custom_price_table_is_used(capsys, tmp_path) -> None:
     main(["analyze", "examples.graphs.linear:graph", "--prices", str(pfile)])
     out = capsys.readouterr().out
     assert "9.99" in out
+
+
+# --- bench command ----------------------------------------------------------
+
+
+def _golden(tmp_path) -> str:
+    p = tmp_path / "golden.jsonl"
+    p.write_text('{"input": {"topic": "otters"}}\n{"input": {"topic": "bridges"}}\n')
+    return str(p)
+
+
+def test_bench_text_output_passes_gate(capsys, tmp_path) -> None:
+    rc = main(["bench", "examples.graphs.linear:graph", "--dataset", _golden(tmp_path)])
+    out = capsys.readouterr().out
+    assert rc == 0  # gate passes under FakeLLM (quality unchanged)
+    assert "Regression gate: PASS" in out
+    assert "Input-cost saved" in out
+
+
+def test_bench_json_output(capsys, tmp_path) -> None:
+    main(["bench", "examples.graphs.linear:graph", "--dataset", _golden(tmp_path), "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert set(data) >= {"separate", "compiled", "input_cost_saved_pct", "gate_passed"}
+    assert data["compiled"]["input_usd"] <= data["separate"]["input_usd"]
+
+
+def test_bench_missing_dataset_exits_2(capsys, tmp_path) -> None:
+    rc = main(["bench", "examples.graphs.linear:graph", "--dataset", "/no/such.jsonl"])
+    assert rc == 2
+    assert "could not load --dataset" in capsys.readouterr().err
+
+
+def test_bench_unknown_model_exits_2(capsys, tmp_path) -> None:
+    # dynamic_router nodes declare no model; without --model/--default-model, fail.
+    rc = main(["bench", "examples.graphs.dynamic_router:graph", "--dataset", _golden(tmp_path)])
+    assert rc == 2
+    assert "could not determine the model" in capsys.readouterr().err
