@@ -32,8 +32,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from agentfold.importers.langgraph import import_graph, load_graph
-from agentfold.ir import UnsupportedGraph, Workflow
+from agentfold.importers.langgraph import (
+    builder_of,
+    import_graph,
+    load_graph,
+    structural_issues,
+)
+from agentfold.ir import AgentNode, Workflow
 from agentfold.llm.pricing import ModelPrice, cost_breakdown
 from agentfold.llm.types import Usage
 
@@ -62,6 +67,7 @@ class Finding:
     severity: str  # BLOCK | RISK
     proposition: str  # one of the P_* tags
     message: str  # human-readable, names the node(s)
+    nodes: list[str] = field(default_factory=list)  # node ids this implicates
 
 
 @dataclass
@@ -79,38 +85,22 @@ class AnalysisReport:
     def risks(self) -> list[Finding]:
         return [f for f in self.findings if f.severity == RISK]
 
-
-# --- mapping import-time refusals to finding codes --------------------------
-
-# Keyword -> (code, proposition). Matched against the UnsupportedGraph message
-# (which agentfold itself writes, so the phrases are stable).
-_IMPORT_BLOCKER_MAP: list[tuple[str, str, str]] = [
-    ("fan-in", "fan_in", P_STRUCTURE),
-    ("fans out", "fan_out", P_STRUCTURE),
-    ("parallel entry", "fan_out", P_STRUCTURE),
-    ("subgraph", "subgraph", P_STRUCTURE),
-    ("conditional entry", "conditional_entry", P_II_ROUTING),
-    ("Command(goto", "command_goto", P_II_ROUTING),
-    ("multiple routers", "multiple_routers", P_II_ROUTING),
-]
+    @property
+    def fallback_nodes(self) -> list[str]:
+        """Nodes implicated in a blocker/risk — what selective compilation would
+        execute separately rather than fold into the shared conversation."""
+        return sorted({n for f in self.findings for n in f.nodes})
 
 
-def _classify_import_error(exc: UnsupportedGraph) -> Finding:
-    msg = str(exc)
-    for needle, code, prop in _IMPORT_BLOCKER_MAP:
-        if needle in msg:
-            return Finding(code=code, severity=BLOCK, proposition=prop, message=msg)
-    return Finding(code="unsupported", severity=BLOCK, proposition=P_STRUCTURE, message=msg)
+# --- IR-level checks (operate on primitives so they work pre-import too) -----
 
 
-# --- IR-level checks --------------------------------------------------------
-
-
-def _check_models(wf: Workflow) -> list[Finding]:
-    prov = wf.meta.get("model_provenance", {})
-    known = {nid: n.model for nid, n in wf.nodes.items() if n.model}
+def _check_models(
+    nodes: dict[str, AgentNode], provenance: dict[str, str]
+) -> list[Finding]:
+    known = {nid: n.model for nid, n in nodes.items() if n.model}
     distinct = sorted(set(known.values()))
-    unknown = sorted(nid for nid in wf.nodes if not wf.nodes[nid].model)
+    unknown = sorted(nid for nid, n in nodes.items() if not n.model)
 
     findings: list[Finding] = []
     if len(distinct) >= 2:
@@ -123,10 +113,11 @@ def _check_models(wf: Workflow) -> list[Finding]:
                     f"nodes use {len(distinct)} distinct models {distinct}; "
                     "Proposition 1 requires a single shared base model"
                 ),
+                nodes=sorted(known),
             )
         )
     if unknown:
-        src = "/".join(sorted({prov.get(n, "unknown") for n in unknown}))
+        src = "/".join(sorted({provenance.get(n, "unknown") for n in unknown}))
         findings.append(
             Finding(
                 code="model_unknown",
@@ -136,14 +127,15 @@ def _check_models(wf: Workflow) -> list[Finding]:
                     f"model is unknown for {len(unknown)} node(s) {unknown} "
                     f"(provenance: {src}); cannot verify a single shared model"
                 ),
+                nodes=unknown,
             )
         )
     return findings
 
 
-def _check_tools(wf: Workflow) -> list[Finding]:
+def _check_tools(nodes: dict[str, AgentNode]) -> list[Finding]:
     findings: list[Finding] = []
-    for nid, node in wf.nodes.items():
+    for nid, node in nodes.items():
         for tool in node.tools:
             if tool.deterministic is False:
                 findings.append(
@@ -156,6 +148,7 @@ def _check_tools(wf: Workflow) -> list[Finding]:
                             "non-deterministic; Proposition 1 (i) requires "
                             "deterministic tools"
                         ),
+                        nodes=[nid],
                     )
                 )
             elif tool.deterministic is None:
@@ -168,6 +161,7 @@ def _check_tools(wf: Workflow) -> list[Finding]:
                             f"node {nid!r} tool {tool.name!r} has unknown "
                             "determinism; cannot verify Proposition 1 (i)"
                         ),
+                        nodes=[nid],
                     )
                 )
     return findings
@@ -187,6 +181,7 @@ def _check_routing(wf: Workflow) -> list[Finding]:
                         f"router at {edge.src!r} has unknown targets (no static "
                         "path map, not traced); routing cannot be verified"
                     ),
+                    nodes=[edge.src],
                 )
             )
         elif prov == "traced":
@@ -199,14 +194,15 @@ def _check_routing(wf: Workflow) -> list[Finding]:
                         f"router at {edge.src!r} targets were observed by tracing, "
                         "not proven exhaustive; a branch may be unobserved"
                     ),
+                    nodes=[edge.src],
                 )
             )
     return findings
 
 
-def _check_decoding(wf: Workflow) -> list[Finding]:
+def _check_decoding(nodes: dict[str, AgentNode]) -> list[Finding]:
     findings: list[Finding] = []
-    for nid, node in wf.nodes.items():
+    for nid, node in nodes.items():
         if node.temperature is not None and node.temperature > 0:
             findings.append(
                 Finding(
@@ -218,6 +214,7 @@ def _check_decoding(wf: Workflow) -> list[Finding]:
                         "non-deterministic decoding risks breaking equivalence "
                         "(Proposition 1 (iii))"
                     ),
+                    nodes=[nid],
                 )
             )
     return findings
@@ -238,17 +235,51 @@ def _check_human_in_loop(app: Any) -> list[Finding]:
                 f"graph interrupts for human input at {nodes}; "
                 "human-in-the-loop is a non-goal in v0.1"
             ),
+            nodes=nodes,
         )
     ]
 
 
+def _check_dynamic_interrupt(runnables: dict[str, Any]) -> list[Finding]:
+    """Best-effort: a node whose code references ``interrupt`` likely calls the
+    dynamic HITL ``interrupt()``. Static ``interrupt_before/after`` is caught by
+    :func:`_check_human_in_loop`; this covers the in-node form, which LangGraph
+    records nowhere. Reported as a RISK (not a block) because the name reference
+    is a heuristic, not proof.
+    """
+    findings: list[Finding] = []
+    for nid, runnable in runnables.items():
+        fn = getattr(runnable, "func", None) or runnable
+        code = getattr(fn, "__code__", None)
+        # a global ref shows in co_names; a closed-over ref in co_freevars.
+        names = set(getattr(code, "co_names", ()) or ()) | set(
+            getattr(code, "co_freevars", ()) or ()
+        )
+        if "interrupt" in names:
+            findings.append(
+                Finding(
+                    code="dynamic_interrupt",
+                    severity=RISK,
+                    proposition=P_STRUCTURE,
+                    message=(
+                        f"node {nid!r} appears to call interrupt() (dynamic "
+                        "human-in-the-loop); cannot confirm statically"
+                    ),
+                    nodes=[nid],
+                )
+            )
+    return findings
+
+
 def analyze_workflow(wf: Workflow, *, app: Any | None = None) -> list[Finding]:
     """Run all IR-level Proposition-1 checks on an already-imported workflow."""
+    prov = wf.meta.get("model_provenance", {})
     findings: list[Finding] = []
-    findings += _check_models(wf)
-    findings += _check_tools(wf)
+    findings += _check_models(wf.nodes, prov)
+    findings += _check_tools(wf.nodes)
     findings += _check_routing(wf)
-    findings += _check_decoding(wf)
+    findings += _check_decoding(wf.nodes)
+    findings += _check_dynamic_interrupt(wf.meta.get("node_runnables", {}))
     if app is not None:
         findings += _check_human_in_loop(app)
     return findings
@@ -262,25 +293,61 @@ def verdict_for(findings: list[Finding]) -> str:
     return COMPILABLE
 
 
+def _per_node_from_builder(
+    builder: Any,
+) -> tuple[dict[str, AgentNode], dict[str, str], dict[str, Any]]:
+    """Build per-node AgentNodes + provenance + runnables directly from the
+    builder, so model/tool/decoding checks work even when the graph is
+    structurally un-importable."""
+    from agentfold.importers.langgraph import _node_from_spec
+
+    nodes: dict[str, AgentNode] = {}
+    provenance: dict[str, str] = {}
+    runnables: dict[str, Any] = {}
+    for nid, spec in builder.nodes.items():
+        node, runnable, model_prov = _node_from_spec(nid, spec)
+        nodes[nid] = node
+        provenance[nid] = model_prov
+        runnables[nid] = runnable
+    return nodes, provenance, runnables
+
+
 def analyze_graph(graph: Any, *, trace_inputs: list[Any] | None = None) -> AnalysisReport:
     """Analyze a LangGraph graph (object or ``"module:attr"`` spec).
 
-    Import-time refusals (fan-out, fan-in, subgraph, conditional entry, typed
-    Command) become a single blocking finding; otherwise the imported IR is
-    checked against Proposition 1. The compiled app, if available, is also
-    inspected for human-in-the-loop interrupts.
+    Reports *every* reason a graph is not compilable, not just the first: all
+    structural blockers (fan-out, fan-in, subgraph, conditional entry, Command,
+    multiple routers), plus the node-level Proposition-1 checks — which run off
+    the builder, so multi-model / tool / decoding / HITL problems are surfaced
+    even when the graph is structurally un-importable. Routing checks (which need
+    the IR and optional tracing) are added when the graph does import.
     """
     if isinstance(graph, str):
         graph = load_graph(graph)
 
-    try:
-        wf = import_graph(graph, trace_inputs=trace_inputs)
-    except UnsupportedGraph as exc:
-        finding = _classify_import_error(exc)
-        return AnalysisReport(verdict=NOT_COMPILABLE, findings=[finding], workflow=None)
+    builder = builder_of(graph)
+    findings: list[Finding] = []
 
-    app = graph if hasattr(graph, "interrupt_before_nodes") else None
-    findings = analyze_workflow(wf, app=app)
+    structural = structural_issues(builder)
+    findings += [
+        Finding(code=code, severity=BLOCK, proposition=prop, message=msg)
+        for code, prop, msg in structural
+    ]
+
+    nodes, provenance, runnables = _per_node_from_builder(builder)
+    findings += _check_models(nodes, provenance)
+    findings += _check_tools(nodes)
+    findings += _check_decoding(nodes)
+    findings += _check_dynamic_interrupt(runnables)
+    findings += _check_human_in_loop(graph)
+
+    # Routing checks need the IR (and optional tracing); only importable graphs
+    # get them. All structural issues are blockers, so "no structural" == safe.
+    wf: Workflow | None = None
+    if not structural:
+        wf = import_graph(graph, trace_inputs=trace_inputs)
+        findings += _check_routing(wf)
+
     return AnalysisReport(verdict=verdict_for(findings), findings=findings, workflow=wf)
 
 

@@ -187,22 +187,108 @@ def _node_from_spec(node_id: str, spec: Any) -> tuple[AgentNode, Any, str]:
     return node, runnable, model_prov
 
 
-def _check_node_supported(node_id: str, spec: Any) -> None:
-    runnable = getattr(spec, "runnable", None)
-    # A node whose runnable is itself a compiled graph (subgraph) is out of scope.
-    if runnable is not None and (
-        hasattr(runnable, "builder") or type(runnable).__name__ == "CompiledStateGraph"
-    ):
-        raise UnsupportedGraph(
-            f"node {node_id!r} is a subgraph (compiled graph as a node); "
-            "nested graphs are not supported in v0.1"
+def builder_of(app: Any) -> Any:
+    """Public accessor for the StateGraph builder of a compiled app or builder."""
+    return _builder(app)
+
+
+def structural_issues(builder: Any) -> list[tuple[str, str, str]]:
+    """Every construct the IR cannot represent, as ``(code, proposition, message)``.
+
+    Single source of truth for structural refusals: :func:`import_graph` raises on
+    the first, while the analyzer reports them all. Reads the builder only; never
+    raises. ``proposition`` is ``"structure"`` or ``"ii_routing"`` so the analyzer
+    can tag findings without re-deriving them from message text.
+    """
+    issues: list[tuple[str, str, str]] = []
+
+    waiting = getattr(builder, "waiting_edges", None)
+    if waiting:
+        sample = sorted(tuple(srcs) for srcs, _ in waiting)
+        issues.append(
+            (
+                "fan_in",
+                "structure",
+                f"multi-source fan-in is not supported (waiting edges: {sample}); "
+                "the IR represents one source per edge",
+            )
         )
-    ends = getattr(spec, "ends", None)
-    if ends:
-        raise UnsupportedGraph(
-            f"node {node_id!r} uses Command(goto=...) dynamic routing "
-            f"(declared targets {tuple(ends)!r}); not supported in v0.1"
+
+    for node_id, spec in builder.nodes.items():
+        runnable = getattr(spec, "runnable", None)
+        if runnable is not None and (
+            hasattr(runnable, "builder")
+            or type(runnable).__name__ == "CompiledStateGraph"
+        ):
+            issues.append(
+                (
+                    "subgraph",
+                    "structure",
+                    f"node {node_id!r} is a subgraph (compiled graph as a node); "
+                    "nested graphs are not supported in v0.1",
+                )
+            )
+        if getattr(spec, "ends", None):
+            issues.append(
+                (
+                    "command_goto",
+                    "ii_routing",
+                    f"node {node_id!r} uses Command(goto=...) dynamic routing "
+                    f"(declared targets {tuple(spec.ends)!r}); not supported in v0.1",
+                )
+            )
+
+    branches = getattr(builder, "branches", {})
+    if _START in branches:
+        issues.append(
+            (
+                "conditional_entry",
+                "ii_routing",
+                "conditional entry point (set_conditional_entry_point) is not "
+                "supported in v0.1; the IR has a single entry node",
+            )
         )
+
+    entry_targets = [dst for src, dst in builder.edges if src == _START]
+    if not entry_targets:
+        issues.append(("no_entry", "structure", "graph has no entry edge from START"))
+    elif len(entry_targets) > 1:
+        issues.append(
+            (
+                "fan_out",
+                "structure",
+                f"entry fans out to multiple nodes {sorted(entry_targets)}; "
+                "parallel entry is a non-goal in v0.1",
+            )
+        )
+
+    plain_out: dict[str, list[str]] = {}
+    for src, dst in builder.edges:
+        if src != _START and dst != _END:
+            plain_out.setdefault(src, []).append(dst)
+    for src, dsts in plain_out.items():
+        if len(dsts) > 1:
+            issues.append(
+                (
+                    "fan_out",
+                    "structure",
+                    f"node {src!r} fans out unconditionally to {sorted(dsts)}; "
+                    "parallel fan-out is a non-goal in v0.1 (use conditional edges)",
+                )
+            )
+
+    for src, named in branches.items():
+        if src != _START and len(named) > 1:
+            issues.append(
+                (
+                    "multiple_routers",
+                    "ii_routing",
+                    f"node {src!r} has multiple routers {sorted(named)}; "
+                    "a single conditional edge per node is supported in v0.1",
+                )
+            )
+
+    return issues
 
 
 def _router_fn(branchspec: Any) -> Any:
@@ -219,27 +305,22 @@ def import_graph(app: Any, *, trace_inputs: list[Any] | None = None) -> Workflow
     """
     builder = _builder(app)
 
-    # --- refuse multi-source fan-in up front -------------------------------
-    waiting = getattr(builder, "waiting_edges", None)
-    if waiting:
-        sample = sorted(tuple(srcs) for srcs, _ in waiting)
-        raise UnsupportedGraph(
-            f"multi-source fan-in is not supported (waiting edges: {sample}); "
-            "the IR represents one source per edge"
-        )
+    # --- refuse unrepresentable structure (single source of truth) ---------
+    issues = structural_issues(builder)
+    if issues:
+        raise UnsupportedGraph(issues[0][2])
 
     # --- nodes -------------------------------------------------------------
     nodes: dict[str, AgentNode] = {}
     runnables: dict[str, Any] = {}
     model_provenance: dict[str, str] = {}
     for node_id, spec in builder.nodes.items():
-        _check_node_supported(node_id, spec)
         node, runnable, model_prov = _node_from_spec(node_id, spec)
         nodes[node_id] = node
         runnables[node_id] = runnable
         model_provenance[node_id] = model_prov
 
-    # --- partition raw edges -----------------------------------------------
+    # --- partition raw edges (structure already validated above) -----------
     plain_out: dict[str, list[str]] = {}
     entry_targets: list[str] = []
     finish: set[str] = set()
@@ -252,28 +333,7 @@ def import_graph(app: Any, *, trace_inputs: list[Any] | None = None) -> Workflow
             continue
         plain_out.setdefault(src, []).append(dst)
 
-    # --- entry -------------------------------------------------------------
-    if _START in getattr(builder, "branches", {}):
-        raise UnsupportedGraph(
-            "conditional entry point (set_conditional_entry_point) is not "
-            "supported in v0.1; the IR has a single entry node"
-        )
-    if not entry_targets:
-        raise UnsupportedGraph("graph has no entry edge from START")
-    if len(entry_targets) > 1:
-        raise UnsupportedGraph(
-            f"entry fans out to multiple nodes {sorted(entry_targets)}; "
-            "parallel entry is a non-goal in v0.1"
-        )
-    entry = entry_targets[0]
-
-    # --- fan-out refusal ---------------------------------------------------
-    for src, dsts in plain_out.items():
-        if len(dsts) > 1:
-            raise UnsupportedGraph(
-                f"node {src!r} fans out unconditionally to {sorted(dsts)}; "
-                "parallel fan-out is a non-goal in v0.1 (use conditional edges)"
-            )
+    entry = entry_targets[0]  # exactly one, guaranteed by structural_issues
 
     edges: list[Edge] = []
     for src, dsts in plain_out.items():
@@ -287,11 +347,7 @@ def import_graph(app: Any, *, trace_inputs: list[Any] | None = None) -> Workflow
     trace = None
 
     for src, named in branches.items():
-        if len(named) > 1:
-            raise UnsupportedGraph(
-                f"node {src!r} has multiple routers {sorted(named)}; "
-                "a single conditional edge per node is supported in v0.1"
-            )
+        # at most one router per node, guaranteed by structural_issues()
         (branchspec,) = named.values()
         router = _router_fn(branchspec)
         ends = getattr(branchspec, "ends", None)

@@ -89,6 +89,8 @@ def _render_text(report: AnalysisReport, spec: str, prices: dict[str, ModelPrice
             out.append(f"  [{_PROP_LABEL.get(f.proposition, f.proposition)}] {f.message}")
     if not report.findings:
         out.append("No blockers or risks found — all checkable conditions hold.")
+    if report.fallback_nodes:
+        out.append(f"Nodes to execute separately (fall back): {report.fallback_nodes}")
     out.append("")
 
     out.append("Cost (configurable price table, USD per 1M tokens):")
@@ -121,6 +123,7 @@ def _report_to_dict(report: AnalysisReport) -> dict[str, Any]:
     wf = report.workflow
     return {
         "verdict": report.verdict,
+        "fallback_nodes": report.fallback_nodes,
         "findings": [asdict(f) for f in report.findings],
         "workflow": None
         if wf is None
@@ -135,25 +138,50 @@ def _report_to_dict(report: AnalysisReport) -> dict[str, Any]:
     }
 
 
+# Exit codes: 0 compilable/partial, 1 not_compilable, 2 usage/input error.
+_USAGE_ERROR = 2
+
+
+def _fail(message: str) -> int:
+    print(f"agentfold: error: {message}", file=sys.stderr)
+    return _USAGE_ERROR
+
+
 def _cmd_analyze(args: argparse.Namespace) -> int:
     # Imported lazily so `--help` works without langgraph installed.
     from agentfold.analyze import analyze_graph
 
-    trace_inputs = json.loads(args.trace_inputs) if args.trace_inputs else None
-    prices = _load_prices(args.prices)
+    try:
+        trace_inputs = json.loads(args.trace_inputs) if args.trace_inputs else None
+    except json.JSONDecodeError as e:
+        return _fail(f"--trace-inputs is not valid JSON: {e}")
 
-    report = analyze_graph(args.spec, trace_inputs=trace_inputs)
+    try:
+        prices = _load_prices(args.prices)
+    except (OSError, json.JSONDecodeError, TypeError) as e:
+        return _fail(f"could not load --prices table: {e}")
+
+    try:
+        report = analyze_graph(args.spec, trace_inputs=trace_inputs)
+    except (ModuleNotFoundError, ImportError, AttributeError, ValueError, TypeError) as e:
+        return _fail(f"could not load graph {args.spec!r}: {e}")
 
     if args.measurement and report.workflow is not None:
-        with open(args.measurement, encoding="utf-8") as fh:
-            m = json.load(fh)
-        model = m.get("model") or (_models_in(report.workflow) or [""])[0]
-        if model:
+        try:
+            with open(args.measurement, encoding="utf-8") as fh:
+                m = json.load(fh)
+            model = m.get("model") or (_models_in(report.workflow) or [""])[0]
+            if not model:
+                return _fail("measurement has no model and the graph's is unknown")
             report.cost = estimate_cost(
-                model,
-                _usage_from(m["separate"]),
-                _usage_from(m["compiled"]),
-                prices,
+                model, _usage_from(m["separate"]), _usage_from(m["compiled"]), prices
+            )
+        except (OSError, json.JSONDecodeError) as e:
+            return _fail(f"could not read --measurement file: {e}")
+        except KeyError as e:
+            return _fail(
+                f"measurement is missing {e} (need 'separate' and 'compiled'), "
+                "or the model has no entry in the price table"
             )
 
     if args.json:

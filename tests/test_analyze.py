@@ -203,3 +203,110 @@ def test_estimate_cost_handles_no_saving() -> None:
     est = estimate_cost("m", same, same, prices)
     assert est.saved_usd == pytest.approx(0.0)
     assert est.saved_pct == pytest.approx(0.0)
+
+
+# --- completeness: report EVERY reason, not just the first --------------------
+
+
+def test_reports_all_blockers_not_just_the_first() -> None:
+    # Multi-model AND fan-out: the old analyzer hid multi_model behind the import
+    # refusal; now both are reported so the user sees everything to fix.
+    g = StateGraph(_S)
+    g.add_node("a", _n, metadata={"model": "claude-haiku-5-5"})
+    g.add_node("b", _n, metadata={"model": "claude-sonnet-5-5"})
+    g.add_node("c", _n, metadata={"model": "claude-opus-5-5"})
+    g.add_edge(START, "a")
+    g.add_edge("a", "b")
+    g.add_edge("a", "c")  # fan-out
+    g.add_edge("b", END)
+    g.add_edge("c", END)
+    report = analyze_graph(g.compile())
+    assert report.verdict == NOT_COMPILABLE
+    assert {"fan_out", "multi_model"} <= _codes(report)
+    assert report.workflow is None  # structurally un-importable
+
+
+def test_model_blocker_surfaced_even_when_structurally_blocked() -> None:
+    # A structural blocker must not hide the multi-model problem.
+    g = StateGraph(_S)
+    g.add_node("a", _n, metadata={"model": "claude-haiku-5-5"})
+    g.add_node("b", _n, metadata={"model": "claude-sonnet-5-5"})
+    g.add_edge(START, "a")
+    g.add_edge(["a"], "b")  # waiting edge -> fan-in blocker
+    g.add_edge(["b"], "a")
+    report = analyze_graph(g.compile())
+    assert {"fan_in", "multi_model"} <= _codes(report)
+
+
+def test_fallback_nodes_lists_implicated_nodes() -> None:
+    report = analyze_graph("examples.graphs.branching:graph")
+    # every node has an unknown model -> all are fallback candidates
+    assert set(report.fallback_nodes) == {"triage", "tech", "billing", "general"}
+
+
+# --- dynamic human-in-the-loop (best-effort) --------------------------------
+
+
+def test_dynamic_interrupt_is_detected_as_risk() -> None:
+    from langgraph.types import interrupt
+
+    def hitl(state: _S) -> _S:
+        interrupt("need a human")
+        return state
+
+    g = StateGraph(_S)
+    g.add_node("a", _n, metadata={"model": "m"})
+    g.add_node("hitl", hitl, metadata={"model": "m"})
+    g.add_edge(START, "a")
+    g.add_edge("a", "hitl")
+    g.add_edge("hitl", END)
+    report = analyze_graph(g.compile())
+    assert report.verdict == PARTIAL
+    f = _finding(report, "dynamic_interrupt")
+    assert f.severity == RISK and f.nodes == ["hitl"]
+
+
+# --- detector and importer never drift --------------------------------------
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param("fanout", id="fanout"),
+        pytest.param("fanin", id="fanin"),
+        pytest.param("subgraph", id="subgraph"),
+    ],
+)
+def test_structural_detector_agrees_with_importer(build: str) -> None:
+    from agentfold.importers.langgraph import import_graph, structural_issues
+    from agentfold.ir import UnsupportedGraph
+
+    g = StateGraph(_S)
+    if build == "fanout":
+        for name in ("a", "b", "c"):
+            g.add_node(name, _n)
+        g.add_edge(START, "a")
+        g.add_edge("a", "b")
+        g.add_edge("a", "c")
+        g.add_edge("b", END)
+        g.add_edge("c", END)
+    elif build == "fanin":
+        for name in ("a", "b", "c"):
+            g.add_node(name, _n)
+        g.add_edge(START, "a")
+        g.add_edge(["a"], "c")
+        g.add_edge(["b", "c"], "a")
+    else:  # subgraph
+        inner = StateGraph(_S)
+        inner.add_node("x", _n)
+        inner.add_edge(START, "x")
+        inner.add_edge("x", END)
+        g.add_node("sub", inner.compile())
+        g.add_edge(START, "sub")
+        g.add_edge("sub", END)
+
+    app = g.compile()
+    # If the detector flags it, the importer must refuse it, and vice versa.
+    assert structural_issues(app.builder)  # non-empty
+    with pytest.raises(UnsupportedGraph):
+        import_graph(app)

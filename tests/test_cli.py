@@ -31,7 +31,7 @@ def test_analyze_not_compilable_exit_code(capsys) -> None:
 def test_analyze_json_shape(capsys) -> None:
     main(["analyze", "examples.graphs.dynamic_router:graph", "--json"])
     data = json.loads(capsys.readouterr().out)
-    assert set(data) == {"verdict", "findings", "workflow", "cost"}
+    assert set(data) == {"verdict", "fallback_nodes", "findings", "workflow", "cost"}
     assert data["workflow"]["entry"] == "classify"
 
 
@@ -56,6 +56,38 @@ def test_analyze_trace_inputs_resolve_dynamic_router(capsys) -> None:
     codes = {f["code"] for f in data["findings"]}
     assert "router_targets_traced" in codes
     assert "router_targets_unknown" not in codes
+
+
+def test_bad_spec_fails_cleanly_with_exit_2(capsys) -> None:
+    rc = main(["analyze", "does.not:exist"])
+    err = capsys.readouterr().err
+    assert rc == 2  # usage error, NOT a silent 0
+    assert "could not load graph" in err
+    assert "Traceback" not in err  # no raw stacktrace
+
+
+def test_bad_trace_inputs_json_exits_2(capsys) -> None:
+    rc = main(["analyze", "examples.graphs.linear:graph", "--trace-inputs", "{not json"])
+    assert rc == 2
+    assert "not valid JSON" in capsys.readouterr().err
+
+
+def test_missing_measurement_file_exits_2(capsys) -> None:
+    rc = main(
+        ["analyze", "examples.graphs.linear:graph", "--measurement", "/no/such/file.json"]
+    )
+    assert rc == 2
+    assert "could not read --measurement" in capsys.readouterr().err
+
+
+def test_measurement_unknown_model_exits_2(capsys, tmp_path) -> None:
+    # model absent from the price table -> clean error, not a KeyError traceback.
+    m = {"model": "gpt-9000", "separate": {"input_tokens": 10}, "compiled": {"input_tokens": 5}}
+    mfile = tmp_path / "m.json"
+    mfile.write_text(json.dumps(m))
+    rc = main(["analyze", "examples.graphs.linear:graph", "--measurement", str(mfile)])
+    assert rc == 2
+    assert "price table" in capsys.readouterr().err
 
 
 def test_custom_price_table_is_used(capsys, tmp_path) -> None:
