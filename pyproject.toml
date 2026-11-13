@@ -22,6 +22,9 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.6",
     "mypy>=1.11",
+    # Phase 2 importer + tracer tests run against a real LangGraph graph.
+    # (Tests use importorskip, so they skip cleanly if it is absent.)
+    "langgraph>=0.2",
 ]
 
 [project.scripts]
