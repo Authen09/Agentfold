@@ -1,0 +1,195 @@
+"""agentfold command-line interface.
+
+v0.1 ships one command, ``analyze`` (PROJECT.md Phase 3):
+
+    agentfold analyze examples.graphs.linear:graph
+
+It imports the LangGraph graph named by ``module:attr``, prints a
+compilable / partial / not-compilable verdict with reasons mapped to the paper's
+Proposition 1, and a cost section backed by the configurable price table. Cost
+*savings* are only shown from a supplied measurement — never fabricated.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict
+from typing import Any
+
+from agentfold.analyze import (
+    COMPILABLE,
+    NOT_COMPILABLE,
+    PARTIAL,
+    AnalysisReport,
+    estimate_cost,
+)
+from agentfold.ir import Workflow
+from agentfold.llm.pricing import PRICES, ModelPrice
+from agentfold.llm.types import Usage
+
+_VERDICT_LABEL = {
+    COMPILABLE: "COMPILABLE",
+    PARTIAL: "PARTIAL (compile safe regions, fall back elsewhere)",
+    NOT_COMPILABLE: "NOT COMPILABLE",
+}
+_PROP_LABEL = {
+    "same_model": "Prop 1: single shared model",
+    "i_tools": "Prop 1(i): deterministic tools",
+    "ii_routing": "Prop 1(ii): routing on visible state",
+    "iii_decoding": "Prop 1(iii): deterministic decoding",
+    "structure": "structural (v0.1 non-goal)",
+}
+
+
+def _load_prices(path: str | None) -> dict[str, ModelPrice]:
+    if not path:
+        return PRICES
+    with open(path, encoding="utf-8") as fh:
+        raw = json.load(fh)
+    return {m: ModelPrice(**vals) for m, vals in raw.items()}
+
+
+def _usage_from(d: dict[str, Any]) -> Usage:
+    return Usage(
+        input_tokens=int(d.get("input_tokens", 0)),
+        cache_read_tokens=int(d.get("cache_read_tokens", 0)),
+        cache_write_tokens=int(d.get("cache_write_tokens", 0)),
+        output_tokens=int(d.get("output_tokens", 0)),
+    )
+
+
+def _models_in(wf: Workflow) -> list[str]:
+    return sorted({n.model for n in wf.nodes.values() if n.model})
+
+
+def _render_text(report: AnalysisReport, spec: str, prices: dict[str, ModelPrice]) -> str:
+    out: list[str] = [f"agentfold analyze: {spec}", ""]
+    out.append(f"Verdict: {_VERDICT_LABEL.get(report.verdict, report.verdict)}")
+
+    wf = report.workflow
+    if wf is not None:
+        n_cond = len(wf.conditional_edges)
+        out.append(
+            f"Nodes: {len(wf.nodes)}  Static edges: {len(wf.static_edges)}  "
+            f"Conditional: {n_cond}  Entry: {wf.entry}  Finish: {wf.finish}"
+        )
+        models = _models_in(wf)
+        out.append(f"Models: {models or '[unknown]'}")
+    out.append("")
+
+    if report.blockers:
+        out.append("Blockers (must fall back / cannot compile):")
+        for f in report.blockers:
+            out.append(f"  [{_PROP_LABEL.get(f.proposition, f.proposition)}] {f.message}")
+    if report.risks:
+        out.append("Risks (unverified — would need fallback or evidence):")
+        for f in report.risks:
+            out.append(f"  [{_PROP_LABEL.get(f.proposition, f.proposition)}] {f.message}")
+    if not report.findings:
+        out.append("No blockers or risks found — all checkable conditions hold.")
+    out.append("")
+
+    out.append("Cost (configurable price table, USD per 1M tokens):")
+    shown = _models_in(wf) if wf is not None else []
+    for m in shown:
+        p = prices.get(m)
+        if p is None:
+            out.append(f"  {m}: no price in table")
+        else:
+            out.append(
+                f"  {m}: input ${p.input}  cache-read ${p.cache_read}  "
+                f"cache-write ${p.cache_write}  output ${p.output}"
+            )
+    if report.cost is not None:
+        c = report.cost
+        out.append(
+            f"  Measured: separate ${c.separate_usd:.6f} -> compiled "
+            f"${c.compiled_usd:.6f}  (total saved {c.saved_pct:.1f}%, "
+            f"input-cost saved {c.input_saved_pct:.1f}%)"
+        )
+    else:
+        out.append(
+            "  No measurement supplied; savings are not estimated without data. "
+            "Run `agentfold bench` (Phase 5) or pass --measurement FILE."
+        )
+    return "\n".join(out)
+
+
+def _report_to_dict(report: AnalysisReport) -> dict[str, Any]:
+    wf = report.workflow
+    return {
+        "verdict": report.verdict,
+        "findings": [asdict(f) for f in report.findings],
+        "workflow": None
+        if wf is None
+        else {
+            "nodes": sorted(wf.nodes),
+            "entry": wf.entry,
+            "finish": wf.finish,
+            "models": _models_in(wf),
+            "conditional_edges": [e.src for e in wf.conditional_edges],
+        },
+        "cost": None if report.cost is None else report.cost.as_dict(),
+    }
+
+
+def _cmd_analyze(args: argparse.Namespace) -> int:
+    # Imported lazily so `--help` works without langgraph installed.
+    from agentfold.analyze import analyze_graph
+
+    trace_inputs = json.loads(args.trace_inputs) if args.trace_inputs else None
+    prices = _load_prices(args.prices)
+
+    report = analyze_graph(args.spec, trace_inputs=trace_inputs)
+
+    if args.measurement and report.workflow is not None:
+        with open(args.measurement, encoding="utf-8") as fh:
+            m = json.load(fh)
+        model = m.get("model") or (_models_in(report.workflow) or [""])[0]
+        if model:
+            report.cost = estimate_cost(
+                model,
+                _usage_from(m["separate"]),
+                _usage_from(m["compiled"]),
+                prices,
+            )
+
+    if args.json:
+        print(json.dumps(_report_to_dict(report), indent=2))
+    else:
+        print(_render_text(report, args.spec, prices))
+
+    # Exit code mirrors the verdict so the command is CI-usable.
+    return {COMPILABLE: 0, PARTIAL: 0, NOT_COMPILABLE: 1}.get(report.verdict, 1)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="agentfold", description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    a = sub.add_parser("analyze", help="analyze a LangGraph graph for compilability + cost")
+    a.add_argument("spec", help="graph to analyze, as 'module.path:attr'")
+    a.add_argument(
+        "--trace-inputs",
+        help="JSON list of inputs to trace, to resolve dynamic router targets",
+    )
+    a.add_argument(
+        "--measurement",
+        help="JSON file with measured {model, separate, compiled} usage for cost",
+    )
+    a.add_argument("--prices", help="JSON file overriding the price table")
+    a.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    a.set_defaults(func=_cmd_analyze)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
