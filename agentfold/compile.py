@@ -36,9 +36,29 @@ def compile(
     growing cached conversation.
     """
     workflow.validate()
-    unknown = set(fallback_nodes or ()) - set(workflow.nodes)
+    fb = set(fallback_nodes or ())
+    unknown = fb - set(workflow.nodes)
     if unknown:
         raise ValueError(f"fallback_nodes names unknown node(s): {sorted(unknown)}")
+
+    # Enforce Proposition 1's same-model rule for the COMPILED nodes (the ones
+    # folded into one conversation). Nodes with a divergent model must be marked
+    # as fallbacks (they run as their own calls). Checked here, not just advised
+    # by the analyzer, so a direct compile() cannot silently mix models.
+    resolved = {nid: (n.model or default_model) for nid, n in workflow.nodes.items()}
+    missing = sorted(nid for nid, m in resolved.items() if not m)
+    if missing:
+        raise ValueError(
+            f"node(s) {missing} have no model and no default_model; "
+            "pass default_model= to set one"
+        )
+    models = sorted({resolved[nid] for nid in workflow.nodes if nid not in fb})
+    if len(models) > 1:
+        raise ValueError(
+            f"compiled nodes use multiple models {models}; Proposition 1 requires "
+            "one shared model — mark the divergent node(s) as fallback_nodes, or "
+            "run `analyze` to see them"
+        )
     return SingleAgentRunner(
         workflow,
         client,

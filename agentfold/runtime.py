@@ -129,20 +129,23 @@ class SingleAgentRunner:
         return resp.text
 
     def _run_fallback(self, node: AgentNode, messages: list[Message]) -> str:
-        # Separate, isolated call: it does NOT share the growing cached prefix,
-        # modelling an uncompilable node run on its own.
-        local: list[Message] = [self._role_message(node)]
+        # Separate call: it sees the context so far (so it can do its job) but is
+        # NOT cached — it re-sends the prefix at full price, which is exactly why
+        # a fallback is more expensive than folding the node in. The growing
+        # cached prefix is not extended by this call; only its result is merged.
+        call_messages: list[Message] = [*messages, self._role_message(node)]
         resp = self.client.call(
             model=self._model_for(node),
             system=self.global_system,
-            messages=local,
+            messages=call_messages,
             cache=False,
             label=f"fallback:{node.id}",
         )
-        # Merge the result back so later compiled steps can see it.
-        messages.append(
-            {"role": "user", "content": f"[result: {node.id}]\n{resp.text}"}
-        )
+        # Merge in the SAME shape as a compiled node (role + assistant) so the
+        # shared transcript stays valid user/assistant-alternating for providers
+        # that require it, and later steps can cache over it.
+        messages.append(self._role_message(node))
+        messages.append({"role": "assistant", "content": resp.text})
         return resp.text
 
     # --- execution ----------------------------------------------------------

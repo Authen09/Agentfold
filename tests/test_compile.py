@@ -120,13 +120,17 @@ def test_fallback_node_runs_separately_and_merges(tmp_path) -> None:
 
     modes = {s.node: s.mode for s in result.steps}
     assert modes == {"a": "compiled", "b": "fallback"}
-    # compiled call shares the growing cached transcript; fallback is isolated.
+    # compiled call is cached; the fallback is a separate, UN-cached call that
+    # still sees the context so far (so it re-sends the prefix at full price).
     assert rec.calls[0]["cache"] is True
     assert rec.calls[1]["cache"] is False
-    assert rec.calls[1]["n_messages"] == 1  # isolated, not the growing prefix
+    assert rec.calls[1]["n_messages"] == 3  # context (2) + its own role
     # the fallback result is merged into state and the shared transcript.
     assert "b" in result.state
-    assert any("[result: b]" in m["content"] for m in result.steps[-1].messages)
+    # the merged transcript stays valid user/assistant-alternating (real APIs
+    # reject consecutive same-role messages).
+    roles = [m["role"] for m in result.steps[-1].messages]
+    assert all(roles[i] != roles[i + 1] for i in range(len(roles) - 1))
 
 
 # --- 4. budget stops the run ------------------------------------------------
@@ -155,11 +159,50 @@ def test_compile_rejects_unknown_fallback_node(tmp_path) -> None:
         compile(import_graph(linear.graph), _client(tmp_path), fallback_nodes=["ghost"])
 
 
-def test_missing_model_raises(tmp_path) -> None:
-    # dynamic_router nodes have no model; without a default the runner refuses.
-    runner = compile(import_graph(dynamic_router.graph), _client(tmp_path))
+def test_missing_model_raises_at_compile(tmp_path) -> None:
+    # dynamic_router nodes have no model; without a default, compile refuses early.
     with pytest.raises(ValueError, match="no model"):
-        runner.run({"n": 0})
+        compile(import_graph(dynamic_router.graph), _client(tmp_path))
+
+
+def test_compile_rejects_multiple_models(tmp_path) -> None:
+    g = StateGraph(_S)
+    g.add_node("a", _n, metadata={"model": "claude-haiku-5-5"})
+    g.add_node("b", _n, metadata={"model": "claude-sonnet-5-5"})
+    g.add_edge(START, "a")
+    g.add_edge("a", "b")
+    g.add_edge("b", END)
+    with pytest.raises(ValueError, match="multiple models"):
+        compile(import_graph(g.compile()), _client(tmp_path))
+
+
+def test_compile_allows_divergent_model_when_marked_fallback(tmp_path) -> None:
+    # The same-model rule applies only to COMPILED nodes; a divergent model is
+    # fine if that node runs as a fallback (its own call).
+    g = StateGraph(_S)
+    g.add_node("a", _n, metadata={"model": "claude-haiku-5-5"})
+    g.add_node("b", _n, metadata={"model": "claude-sonnet-5-5"})
+    g.add_edge(START, "a")
+    g.add_edge("a", "b")
+    g.add_edge("b", END)
+    runner = compile(import_graph(g.compile()), _client(tmp_path), fallback_nodes=["b"])
+    result = runner.run({"topic": "x"})
+    assert {s.node: s.mode for s in result.steps} == {"a": "compiled", "b": "fallback"}
+
+
+def test_compaction_is_applied_and_bounds_the_transcript(tmp_path) -> None:
+    calls = {"n": 0}
+
+    def keep_last_two(messages):
+        calls["n"] += 1
+        return messages[-2:]
+
+    runner = compile(
+        import_graph(linear.graph), _client(tmp_path), compaction=keep_last_two
+    )
+    result = runner.run({"topic": "x"})
+    assert calls["n"] == 3  # invoked once per step
+    assert all(len(s.messages) <= 2 for s in result.steps)  # transcript stays bounded
 
 
 def test_max_steps_guards_nonterminating_loop(tmp_path) -> None:
