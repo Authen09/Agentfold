@@ -32,17 +32,33 @@ class TraceResult:
     - ``paths``: one list of executed node names per input, in order.
     - ``observed_targets``: for each source node, the set of node names seen
       executing immediately after it across all runs (its observed successors).
+    - ``target_counts``: the same observations with *counts* — ``{src: {dst:
+      n}}`` — so a consumer can judge coverage (was a target hit once, or is it
+      the only target ever seen?) rather than trusting a bare set.
+    - ``n_inputs``: how many inputs were submitted (``n_ok`` is how many ran
+      without error) — together they say how thoroughly the graph was exercised.
     - ``errors``: inputs that raised, as ``(index, repr(exc))`` — tracing never
       crashes the whole batch on one bad input.
     """
 
     paths: list[list[str]] = field(default_factory=list)
     observed_targets: dict[str, set[str]] = field(default_factory=dict)
+    target_counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    n_inputs: int = 0
     errors: list[tuple[int, str]] = field(default_factory=list)
+
+    @property
+    def n_ok(self) -> int:
+        """Number of inputs that ran without error."""
+        return len(self.paths)
 
     def successors(self, src: str) -> list[str]:
         """Sorted observed successors of ``src`` (empty if never seen)."""
         return sorted(self.observed_targets.get(src, set()))
+
+    def coverage(self, src: str) -> dict[str, int]:
+        """Observed ``{target: times_seen}`` for ``src`` (empty if never seen)."""
+        return dict(self.target_counts.get(src, {}))
 
 
 def _stream_path(app: Any, payload: Any, config: dict | None) -> list[str]:
@@ -79,7 +95,7 @@ def trace_runs(
             f"got {type(app).__name__}"
         )
 
-    result = TraceResult()
+    result = TraceResult(n_inputs=len(inputs))
     for i, payload in enumerate(inputs):
         try:
             seq = _stream_path(app, payload, config)
@@ -89,4 +105,6 @@ def trace_runs(
         result.paths.append(seq)
         for a, b in zip(seq, seq[1:], strict=False):
             result.observed_targets.setdefault(a, set()).add(b)
+            counts = result.target_counts.setdefault(a, {})
+            counts[b] = counts.get(b, 0) + 1
     return result

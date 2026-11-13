@@ -12,7 +12,12 @@ Honesty rules (PROJECT.md):
   - A conditional edge's ``targets`` is filled only from evidence: the graph's
     own path map (``"static"``) or observed runs (``"traced"``). When neither is
     available the targets are left empty and flagged ``"unknown"`` — never
-    guessed.
+    guessed. Traced edges also carry coverage in ``meta["router_coverage"]``.
+  - A node's ``model`` is best-effort and flagged in ``meta["model_provenance"]``:
+    from ``add_node(metadata=...)`` (``"metadata"``), else a model id found bound
+    in the node's closure/partial (``"closure"``), else empty (``"unknown"``).
+    ``system_prompt`` is read from metadata only (a bare closure string is not
+    safely identifiable, so it is not guessed).
 
 What raises UnsupportedGraph in v0.1:
   - multi-source fan-in (``builder.waiting_edges``) — IR ``Edge`` has one source;
@@ -37,6 +42,7 @@ Terminal nodes and one blind spot:
 
 from __future__ import annotations
 
+import functools
 import importlib
 from typing import Any
 
@@ -95,24 +101,90 @@ def _coerce_tools(raw: Any) -> list[ToolSpec]:
     return tools
 
 
-def _node_from_spec(node_id: str, spec: Any) -> tuple[AgentNode, Any]:
+def _iter_closure_values(runnable: Any) -> list[Any]:
+    """Values bound in a node callable's closure / partial, best-effort.
+
+    Real graphs bind their chat model inside the node function (a closure) or via
+    ``functools.partial``; this surfaces those bound objects so we can look for a
+    model id among them. It never executes anything.
+    """
+    values: list[Any] = []
+    fn = getattr(runnable, "func", None)
+    fn = fn if callable(fn) else (runnable if callable(runnable) else None)
+    seen: set[int] = set()
+    stack = [fn]
+    while stack:
+        obj = stack.pop()
+        if obj is None or id(obj) in seen:
+            continue
+        seen.add(id(obj))
+        if isinstance(obj, functools.partial):
+            values.extend(obj.args)
+            values.extend(obj.keywords.values())
+            stack.append(obj.func)
+            continue
+        for cell in getattr(obj, "__closure__", None) or ():
+            try:
+                values.append(cell.cell_contents)
+            except ValueError:  # cell not yet populated
+                continue
+    return values
+
+
+def _model_id_of(value: Any) -> str:
+    """Return a string model id if ``value`` looks like a chat model, else ''."""
+    for attr in ("model", "model_name"):
+        m = getattr(value, attr, None)
+        if isinstance(m, str) and m:
+            return m
+    return ""
+
+
+def _extract_model_from_closure(runnable: Any) -> str:
+    """Best-effort model id bound inside the node (empty if none found)."""
+    if runnable is None:
+        return ""
+    for value in _iter_closure_values(runnable):
+        model = _model_id_of(value)
+        if model:
+            return model
+    return ""
+
+
+def _node_from_spec(node_id: str, spec: Any) -> tuple[AgentNode, Any, str]:
     """Build an AgentNode from a LangGraph node spec.
 
     LangGraph nodes are arbitrary callables, not necessarily LLM agents, so
-    ``model``/``system_prompt`` are best-effort: taken from ``add_node(...,
-    metadata=...)`` when the author provided them, otherwise left empty (unknown)
-    rather than guessed. The live runnable is returned separately to be stashed
+    ``model``/``system_prompt`` are best-effort and never guessed:
+      1. ``add_node(..., metadata={"model": ...})`` if the author provided it
+         (provenance ``"metadata"``);
+      2. otherwise a model id found bound in the node's closure/partial
+         (provenance ``"closure"`` — reliable enough to surface, fragile enough
+         to flag);
+      3. otherwise empty string (provenance ``"unknown"``).
+
+    ``system_prompt`` is taken from metadata only: a bare string in a closure is
+    not safely distinguishable from any other config, so we do not guess it. The
+    live runnable and the model provenance are returned separately to be stashed
     in ``Workflow.meta`` (keeping the IR contract fields unchanged).
     """
     meta = getattr(spec, "metadata", None) or {}
+    runnable = getattr(spec, "runnable", None)
+
+    if "model" in meta and str(meta["model"]):
+        model, model_prov = str(meta["model"]), "metadata"
+    else:
+        closure_model = _extract_model_from_closure(runnable)
+        model, model_prov = closure_model, ("closure" if closure_model else "unknown")
+
     node = AgentNode(
         id=node_id,
-        model=str(meta.get("model", "")),
+        model=model,
         system_prompt=str(meta.get("system_prompt", "")),
         tools=_coerce_tools(meta.get("tools")),
         temperature=meta.get("temperature"),
     )
-    return node, getattr(spec, "runnable", None)
+    return node, runnable, model_prov
 
 
 def _check_node_supported(node_id: str, spec: Any) -> None:
@@ -159,11 +231,13 @@ def import_graph(app: Any, *, trace_inputs: list[Any] | None = None) -> Workflow
     # --- nodes -------------------------------------------------------------
     nodes: dict[str, AgentNode] = {}
     runnables: dict[str, Any] = {}
+    model_provenance: dict[str, str] = {}
     for node_id, spec in builder.nodes.items():
         _check_node_supported(node_id, spec)
-        node, runnable = _node_from_spec(node_id, spec)
+        node, runnable, model_prov = _node_from_spec(node_id, spec)
         nodes[node_id] = node
         runnables[node_id] = runnable
+        model_provenance[node_id] = model_prov
 
     # --- partition raw edges -----------------------------------------------
     plain_out: dict[str, list[str]] = {}
@@ -207,6 +281,7 @@ def import_graph(app: Any, *, trace_inputs: list[Any] | None = None) -> Workflow
 
     # --- conditional edges (branches) --------------------------------------
     provenance: dict[str, str] = {}
+    coverage: dict[str, dict[str, Any]] = {}
     branches = getattr(builder, "branches", {})
     compiled_for_trace: Any = None
     trace = None
@@ -237,6 +312,15 @@ def import_graph(app: Any, *, trace_inputs: list[Any] | None = None) -> Workflow
                 if _END in observed:
                     finish.add(src)
                 provenance[src] = "traced" if observed else "unknown"
+                # Record coverage so a "traced" edge is interpretable: how many
+                # runs backed it and how often each target was seen. Targets
+                # observed only rarely (or a branch never taken) are a signal the
+                # sample may be incomplete — not proof the set is closed.
+                coverage[src] = {
+                    "runs_ok": trace.n_ok,
+                    "runs_submitted": trace.n_inputs,
+                    "target_counts": trace.coverage(src),
+                }
             else:
                 targets = []
                 provenance[src] = "unknown"
@@ -265,8 +349,11 @@ def import_graph(app: Any, *, trace_inputs: list[Any] | None = None) -> Workflow
             "source": "langgraph",
             "node_runnables": runnables,
             "router_provenance": provenance,
+            "model_provenance": model_provenance,
         },
     )
+    if coverage:
+        wf.meta["router_coverage"] = coverage
     if implicit_finish:
         wf.meta["implicit_finish"] = implicit_finish
     if trace is not None and trace.errors:

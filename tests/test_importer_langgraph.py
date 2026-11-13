@@ -20,7 +20,12 @@ langgraph = pytest.importorskip("langgraph.graph")
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 from langgraph.types import Command  # noqa: E402
 
-from examples.graphs import branching, dynamic_router, linear  # noqa: E402
+from examples.graphs import (  # noqa: E402
+    branching,
+    dynamic_router,
+    linear,
+    reflection_loop,
+)
 
 # --- Acceptance test 1: structure of the three example graphs ---------------
 
@@ -57,6 +62,23 @@ def test_dynamic_router_structure() -> None:
     assert wf.entry == "classify"
     assert wf.finish == ["path_a", "path_b"]
     assert len(wf.conditional_edges) == 1
+
+
+def test_reflection_loop_is_imported_with_its_cycle() -> None:
+    # The archetypal agent pattern: a cycle (revise -> critique -> revise ...)
+    # where the router node is also a finish point.
+    wf = import_graph(reflection_loop.graph, trace_inputs=reflection_loop.TRACE_INPUTS)
+    assert set(wf.nodes) == {"draft", "critique", "revise"}
+    assert wf.entry == "draft"
+    assert wf.finish == ["critique"]  # critique can route to END
+    assert {(e.src, e.dst) for e in wf.static_edges} == {
+        ("draft", "critique"),
+        ("revise", "critique"),  # the back-edge is preserved
+    }
+    (cond,) = wf.conditional_edges
+    assert cond.src == "critique"
+    assert cond.targets == ["revise"]  # END is a finish, not a target
+    assert wf.router_provenance("critique") == "static"
 
 
 # --- Acceptance test 2: conditional-edge targets (static / traced / unknown) -
@@ -180,6 +202,60 @@ def test_node_without_outgoing_edge_becomes_implicit_finish() -> None:
     routed = {e.src for e in wf.edges}
     for nid in wf.nodes:
         assert nid in routed or nid in wf.finish
+
+
+# --- best-effort model extraction (metadata > closure > unknown) -------------
+
+
+class _FakeModel:
+    """Stands in for a chat model: exposes a ``.model`` id like real SDKs do."""
+
+    def __init__(self, model: str) -> None:
+        self.model = model
+
+
+def _make_agent(model_id: str):
+    llm = _FakeModel(model_id)  # bound in the node's closure, not in metadata
+
+    def node(state: _S) -> _S:
+        _ = llm.model
+        return state
+
+    return node
+
+
+def test_model_extracted_from_node_closure() -> None:
+    g = StateGraph(_S)
+    g.add_node("answer", _make_agent("claude-sonnet-5-5"))  # no metadata
+    g.add_edge(START, "answer")
+    g.add_edge("answer", END)
+    wf = import_graph(g.compile())
+    assert wf.nodes["answer"].model == "claude-sonnet-5-5"
+    assert wf.meta["model_provenance"]["answer"] == "closure"
+
+
+def test_metadata_model_wins_over_closure() -> None:
+    g = StateGraph(_S)
+    g.add_node(
+        "answer",
+        _make_agent("claude-sonnet-5-5"),
+        metadata={"model": "claude-haiku-5-5"},
+    )
+    g.add_edge(START, "answer")
+    g.add_edge("answer", END)
+    wf = import_graph(g.compile())
+    assert wf.nodes["answer"].model == "claude-haiku-5-5"
+    assert wf.meta["model_provenance"]["answer"] == "metadata"
+
+
+def test_model_unknown_when_absent_and_never_guessed() -> None:
+    g = StateGraph(_S)
+    g.add_node("plain", _n)  # no model anywhere
+    g.add_edge(START, "plain")
+    g.add_edge("plain", END)
+    wf = import_graph(g.compile())
+    assert wf.nodes["plain"].model == ""
+    assert wf.meta["model_provenance"]["plain"] == "unknown"
 
 
 # --- load_graph helper -------------------------------------------------------
