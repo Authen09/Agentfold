@@ -68,6 +68,35 @@ def test_hierarchical_process_is_refused() -> None:
         import_crew(crew)
 
 
+def test_string_process_is_accepted() -> None:
+    w = _agent("Writer")
+    t = Task(description="d", agent=w, expected_output="o")
+    wf = import_crew(Crew(agents=[w], tasks=[t], process="sequential"))
+    assert wf.entry == "task0"
+
+
+def test_empty_crew_is_refused() -> None:
+    w = _agent("Writer")
+    with pytest.raises(UnsupportedGraph, match="no tasks"):
+        import_crew(Crew(agents=[w], tasks=[], process=Process.sequential))
+
+
+def test_task_context_dag_is_refused() -> None:
+    w, e = _agent("Writer"), _agent("Editor")
+    t1 = Task(description="d1", agent=w, expected_output="o1")
+    t2 = Task(description="d2", agent=e, expected_output="o2", context=[t1])
+    with pytest.raises(UnsupportedGraph, match="context|DAG"):
+        import_crew(Crew(agents=[w, e], tasks=[t1, t2], process=Process.sequential))
+
+
+def test_duplicate_task_names_get_unique_ids() -> None:
+    w = _agent("Writer")
+    t1 = Task(description="x", agent=w, expected_output="o", name="step")
+    t2 = Task(description="y", agent=w, expected_output="o", name="step")
+    wf = import_crew(Crew(agents=[w], tasks=[t1, t2], process=Process.sequential))
+    assert list(wf.nodes) == ["step", "step_1"]
+
+
 def test_imported_crew_analyzes() -> None:
     # The CrewAI-sourced IR flows through the same analyzer as LangGraph.
     from agentfold.analyze import analyze_workflow
