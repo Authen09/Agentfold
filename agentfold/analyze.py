@@ -32,12 +32,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from agentfold.importers.langgraph import (
-    builder_of,
-    import_graph,
-    load_graph,
-    structural_issues,
-)
 from agentfold.ir import AgentNode, Workflow
 from agentfold.llm.pricing import ModelPrice, cost_breakdown
 from agentfold.llm.types import Usage
@@ -299,7 +293,7 @@ def _per_node_from_builder(
     """Build per-node AgentNodes + provenance + runnables directly from the
     builder, so model/tool/decoding checks work even when the graph is
     structurally un-importable."""
-    from agentfold.importers.langgraph import _node_from_spec
+    from agentfold.importers.langgraph import _node_from_spec  # lazy: optional dep
 
     nodes: dict[str, AgentNode] = {}
     provenance: dict[str, str] = {}
@@ -322,6 +316,16 @@ def analyze_graph(graph: Any, *, trace_inputs: list[Any] | None = None) -> Analy
     even when the graph is structurally un-importable. Routing checks (which need
     the IR and optional tracing) are added when the graph does import.
     """
+    # Lazy import: analyze_graph needs the LangGraph importer, but the IR-level
+    # checks (analyze_workflow and below) do not — so a CrewAI-sourced workflow
+    # can be analyzed without LangGraph installed.
+    from agentfold.importers.langgraph import (
+        builder_of,
+        import_graph,
+        load_graph,
+        structural_issues,
+    )
+
     if isinstance(graph, str):
         graph = load_graph(graph)
 

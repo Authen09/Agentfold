@@ -124,6 +124,37 @@ def _run_mode(
     )
 
 
+def evaluate_run(
+    workflow: Workflow,
+    dataset: list[dict[str, Any]],
+    *,
+    fallback_nodes: set[str] | frozenset[str] | list[str],
+    make_client: Any,
+    model: str,
+    metric: Metric,
+    trials: int = 1,
+    default_model: str = "",
+    prices: dict[str, ModelPrice] | None = None,
+) -> ModeStats:
+    """Run ONE compilation config (a specific fallback set) over the dataset.
+
+    The building block the optimizer searches over: ``fallback_nodes=set()`` is
+    fully compiled, ``=all nodes`` is the separate baseline, anything between is a
+    selective compile.
+    """
+    fb = set(fallback_nodes)
+    if not fb:
+        mode = "compiled"
+    elif fb == set(workflow.nodes):
+        mode = "separate"
+    else:
+        mode = "mixed"
+    runner = compile(
+        workflow, make_client(), fallback_nodes=list(fb), default_model=default_model
+    )
+    return _run_mode(mode, runner, dataset, metric, trials, model, prices)
+
+
 def bench(
     workflow: Workflow,
     dataset: list[dict[str, Any]],
