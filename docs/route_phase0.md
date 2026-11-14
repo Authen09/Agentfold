@@ -10,8 +10,10 @@ quality loss; if it's low (< ~20%), per-query routing can't save much and we sto
 - **Tiers (v0.1):** CHEAP = `claude-haiku-5-5`, FULL = `claude-sonnet-5-5`, each a
   single pass. This is the cleanest cheap-vs-full contrast; sample-count and
   multi-agent tiers are deferred to later phases.
-- **Task set:** `docs/route_qa.jsonl` — 24 short-answer questions (8 easy, 8 medium,
-  8 hard), each with a single gradeable reference answer.
+- **Task set:** `docs/route_qa.jsonl` — 24 short-answer questions (6 easy, 8 medium,
+  10 hard); the hard items are multi-step reasoning problems (break-even, work-rate,
+  clock angle, units-digit, etc.) chosen to try to separate the tiers. Each has a
+  single gradeable reference answer.
 - **Grader:** `qa_correct` (deterministic). Numeric references must appear as a
   standalone number token in the answer (so "40" matches "40 km/h" but not "140");
   text references must appear in the normalized answer. No LLM judge — the grade is
@@ -36,9 +38,8 @@ correctness (7 tests, green), and the pipeline has been run end-to-end over all 
 real items under `FakeLLM` (which proves it executes — FakeLLM answers are hashes, so
 its quality numbers are meaningless and are not reported here).
 
-**Real numbers: pending a live run.** Meaningful headroom requires real model
-answers. Run it with the two real models (needs `ANTHROPIC_API_KEY`; ~48 calls,
-well under a dollar):
+**Real numbers: collected 2026-11-15 (live).** Results below. To reproduce (needs
+`ANTHROPIC_API_KEY`; 48 calls, cost ~$0.004, well under a dollar):
 
 ```python
 from agentfold.bench.route_survey import run_survey
@@ -56,19 +57,35 @@ res = run_survey(
 print(res.as_dict())
 ```
 
-## Results (live)
+## Results (live, 2026-11-15)
 
-_To be filled by the live run._
+CHEAP = `claude-haiku-5-5`, FULL = `claude-sonnet-5-5`, 24 items, single pass each.
 
 | Metric | Value |
 |---|---|
-| CHEAP quality | _pending_ |
-| FULL quality | _pending_ |
-| **Headroom** (CHEAP matches FULL) | _pending_ |
-| Needs FULL | _pending_ |
-| Cost ratio (FULL / CHEAP) | _pending_ |
+| CHEAP quality | 0.958 (23/24) |
+| FULL quality | 0.958 (23/24) |
+| **Headroom** (CHEAP matches FULL) | **1.00** |
+| Needs FULL (FULL right, CHEAP wrong) | **0.00** |
+| Cost ratio (FULL / CHEAP) | 20.1× |
+| CHEAP spend | $0.000175 |
+| FULL spend | $0.003504 |
 
-**By difficulty** (expected shape, to confirm): headroom high on easy, lower on hard.
+**By difficulty** — headroom was total at every level; there was no routable slice
+anywhere:
+
+| Difficulty | n | CHEAP right | FULL right | needs_full | headroom |
+|---|---|---|---|---|---|
+| easy | 6 | 5 | 5 | 0 | 6/6 |
+| medium | 8 | 8 | 8 | 0 | 8/8 |
+| hard | 10 | 10 | 10 | 0 | 10/10 |
+
+**Caveat — the one "miss" is a grader artifact, not a model error.** Both tiers
+answered item `e4` (symbol for water) as `H₂O` with a Unicode subscript `₂`; the text
+grader normalizes to `h₂o`, which does not contain the token `h2o`, so both are scored
+wrong *identically*. True quality is effectively 24/24 for both tiers, and because both
+fail the same item it does not move headroom. (Left unfixed on purpose: fixing the
+grader here would be scope creep and does not change the decision.)
 
 ## Decision gate (human)
 
@@ -76,3 +93,29 @@ _To be filled by the live run._
 - **Headroom < ~20%** → CHEAP is rarely good enough; per-query routing can't save
   much. Stop, or rethink the tiers (e.g. make CHEAP stronger, or FULL a multi-sample
   / multi-agent tier so the quality gap — and thus the routable set — is larger).
+
+### Recorded decision (2026-11-15): DO NOT PROCEED on this task set — rethink tiers
+
+Headroom came back at **1.00** and `needs_full` at **0.00**: CHEAP matched FULL on
+every item. Read literally, headroom ≥ 20% says "proceed" — but that gate was written
+assuming headroom lands in a middling range (some queries CHEAP-ok, some FULL-only).
+The degenerate `needs_full = 0` case is the *opposite* signal: there is **no query the
+router would ever escalate**, so always-CHEAP already ties always-FULL at ~1/20th the
+cost. A per-query router **cannot beat always-CHEAP** here, because always-CHEAP is
+already optimal. There is nothing to route.
+
+This lands in the **"rethink the tiers"** branch — reached for the inverse reason the
+doc anticipated: on this task set CHEAP (Haiku 5.5) is *too strong*, not too weak. Even
+the rebuilt multi-step hard items did not separate the tiers.
+
+**The real blocker is the task set, not the router.** A meaningful router experiment
+needs a graded set with a genuine `needs_full` slice — queries where CHEAP demonstrably
+fails but FULL succeeds. Options before any Phase 1:
+1. **Harder, tier-discriminating tasks** (GAIA / BrowseComp / GSM-hard / domain-expert
+   QA / tool-use), not short trivia + arithmetic.
+2. **Widen the tier gap** — CHEAP = a smaller/older/cheaper model so it genuinely fails
+   a measurable fraction that FULL recovers.
+
+> Note: this is the same finding the `agentfold-budget` evaluation board reached
+> independently — the missing piece across both companion projects is a **discriminating
+> graded task set**, not the orchestration/routing machinery. Resolve that first.

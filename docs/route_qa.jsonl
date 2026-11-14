@@ -1,24 +1,24 @@
 {"id": "e1", "difficulty": "easy", "question": "What is the capital of France?", "answer": "Paris"}
 {"id": "e2", "difficulty": "easy", "question": "What is the capital of Japan?", "answer": "Tokyo"}
 {"id": "e3", "difficulty": "easy", "question": "What is 2 + 2?", "answer": "4"}
-{"id": "e4", "difficulty": "easy", "question": "What is 7 times 8?", "answer": "56"}
-{"id": "e5", "difficulty": "easy", "question": "How many days are in a week?", "answer": "7"}
-{"id": "e6", "difficulty": "easy", "question": "What is the chemical symbol for water?", "answer": "H2O"}
-{"id": "e7", "difficulty": "easy", "question": "What is the largest planet in our solar system?", "answer": "Jupiter"}
-{"id": "e8", "difficulty": "easy", "question": "How many sides does a hexagon have?", "answer": "6"}
+{"id": "e4", "difficulty": "easy", "question": "What is the chemical symbol for water?", "answer": "H2O"}
+{"id": "e5", "difficulty": "easy", "question": "What is the largest planet in our solar system?", "answer": "Jupiter"}
+{"id": "e6", "difficulty": "easy", "question": "How many sides does a hexagon have?", "answer": "6"}
 {"id": "m1", "difficulty": "medium", "question": "What is 12 times 13?", "answer": "156"}
 {"id": "m2", "difficulty": "medium", "question": "What is the capital of Australia?", "answer": "Canberra"}
 {"id": "m3", "difficulty": "medium", "question": "What is the square root of 144?", "answer": "12"}
 {"id": "m4", "difficulty": "medium", "question": "Who wrote the play Romeo and Juliet?", "answer": "Shakespeare"}
 {"id": "m5", "difficulty": "medium", "question": "What is 15 percent of 200?", "answer": "30"}
 {"id": "m6", "difficulty": "medium", "question": "In what year did World War II end?", "answer": "1945"}
-{"id": "m7", "difficulty": "medium", "question": "What is the capital of Canada?", "answer": "Ottawa"}
-{"id": "m8", "difficulty": "medium", "question": "What is 2 to the power of 10?", "answer": "1024"}
-{"id": "h1", "difficulty": "hard", "question": "A train travels 60 km in 1.5 hours. What is its average speed in km/h?", "answer": "40"}
-{"id": "h2", "difficulty": "hard", "question": "A shirt costs $80 after a 20% discount. What was the original price in dollars?", "answer": "100"}
-{"id": "h3", "difficulty": "hard", "question": "What is the next prime number after 13?", "answer": "17"}
-{"id": "h4", "difficulty": "hard", "question": "How many minutes are there in 3.5 hours?", "answer": "210"}
-{"id": "h5", "difficulty": "hard", "question": "If 3 apples cost $1.50, how much do 7 apples cost in dollars?", "answer": "3.5"}
-{"id": "h6", "difficulty": "hard", "question": "A rectangle is 7 by 4. What is its perimeter?", "answer": "22"}
-{"id": "h7", "difficulty": "hard", "question": "Two trains start 300 km apart and move toward each other at 50 and 100 km/h. After how many hours do they meet?", "answer": "2"}
-{"id": "h8", "difficulty": "hard", "question": "What is the sum of all integers from 1 to 20 inclusive?", "answer": "210"}
+{"id": "m7", "difficulty": "medium", "question": "What is 2 to the power of 10?", "answer": "1024"}
+{"id": "m8", "difficulty": "medium", "question": "What is the next prime number after 13?", "answer": "17"}
+{"id": "h1", "difficulty": "hard", "question": "A store buys widgets at $4 each and sells them at $7 each. With fixed costs of $150 per day, how many widgets must it sell per day to break even?", "answer": "50"}
+{"id": "h2", "difficulty": "hard", "question": "A car travels 150 km on 10 liters of fuel. How many liters are needed for a 375 km trip at the same efficiency?", "answer": "25"}
+{"id": "h3", "difficulty": "hard", "question": "What is 17 percent of 350?", "answer": "59.5"}
+{"id": "h4", "difficulty": "hard", "question": "A number increased by 20 percent equals 72. What was the original number?", "answer": "60"}
+{"id": "h5", "difficulty": "hard", "question": "The sum of three consecutive integers is 72. What is the largest of the three?", "answer": "25"}
+{"id": "h6", "difficulty": "hard", "question": "A rectangle has an area of 48 and a width of 6. What is its perimeter?", "answer": "28"}
+{"id": "h7", "difficulty": "hard", "question": "What is the acute angle, in degrees, between the hour and minute hands of a clock at exactly 3:15?", "answer": "7.5"}
+{"id": "h8", "difficulty": "hard", "question": "Pipe A fills a tank in 4 hours and pipe B fills it in 6 hours. With both pipes open, how many hours does it take to fill the tank? Give your answer as a decimal.", "answer": "2.4"}
+{"id": "h9", "difficulty": "hard", "question": "What is the units digit of 7 raised to the power of 4?", "answer": "1"}
+{"id": "h10", "difficulty": "hard", "question": "How many diagonals does a pentagon have?", "answer": "5"}
