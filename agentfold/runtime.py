@@ -26,6 +26,7 @@ Every LLM call goes through the budgeted client, so a run that exceeds
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -97,8 +98,17 @@ class SingleAgentRunner:
             )
         return model
 
-    def _role_message(self, node: AgentNode) -> Message:
-        body = f"[role: {node.id}]"
+    @staticmethod
+    def _render_input(payload: Any) -> str:
+        if isinstance(payload, dict):
+            return json.dumps(payload, sort_keys=True, default=str)
+        return str(payload)
+
+    def _role_message(self, node: AgentNode, task_prefix: str = "") -> Message:
+        body = ""
+        if task_prefix:
+            body += f"[task]\n{task_prefix}\n\n"
+        body += f"[role: {node.id}]"
         if node.system_prompt:
             body += f"\n{node.system_prompt}"
         return {"role": "user", "content": body}
@@ -115,9 +125,9 @@ class SingleAgentRunner:
         return None  # no outgoing edge -> terminal
 
     def _run_compiled(
-        self, node: AgentNode, messages: list[Message]
+        self, node: AgentNode, messages: list[Message], task_prefix: str = ""
     ) -> str:
-        messages.append(self._role_message(node))
+        messages.append(self._role_message(node, task_prefix))
         resp = self.client.call(
             model=self._model_for(node),
             system=self.global_system,
@@ -128,23 +138,25 @@ class SingleAgentRunner:
         messages.append({"role": "assistant", "content": resp.text})
         return resp.text
 
-    def _run_fallback(self, node: AgentNode, messages: list[Message]) -> str:
+    def _run_fallback(
+        self, node: AgentNode, messages: list[Message], task_prefix: str = ""
+    ) -> str:
         # Separate call: it sees the context so far (so it can do its job) but is
         # NOT cached — it re-sends the prefix at full price, which is exactly why
         # a fallback is more expensive than folding the node in. The growing
         # cached prefix is not extended by this call; only its result is merged.
-        call_messages: list[Message] = [*messages, self._role_message(node)]
+        role = self._role_message(node, task_prefix)
         resp = self.client.call(
             model=self._model_for(node),
             system=self.global_system,
-            messages=call_messages,
+            messages=[*messages, role],
             cache=False,
             label=f"fallback:{node.id}",
         )
         # Merge in the SAME shape as a compiled node (role + assistant) so the
         # shared transcript stays valid user/assistant-alternating for providers
         # that require it, and later steps can cache over it.
-        messages.append(self._role_message(node))
+        messages.append(role)
         messages.append({"role": "assistant", "content": resp.text})
         return resp.text
 
@@ -153,6 +165,11 @@ class SingleAgentRunner:
     def _steps(self, input: Any) -> Iterator[Step]:
         state: dict[str, Any] = dict(input) if isinstance(input, dict) else {"input": input}
         messages: list[Message] = []
+        # The task input is shown to the model once, in the first node's message,
+        # so the conversation actually depends on the input (and distinct inputs
+        # produce distinct transcripts — which keeps a bench's per-example cache
+        # cold rather than reusing a prior example's identical prefix).
+        task_prefix = self._render_input(input)
         current: str | None = self.wf.entry
         n = 0
         while current is not None:
@@ -164,11 +181,12 @@ class SingleAgentRunner:
             if current not in self.wf.nodes:
                 raise KeyError(f"route led to undefined node {current!r}")
             node = self.wf.nodes[current]
+            prefix = task_prefix if n == 0 else ""
             if current in self.fallback_nodes:
-                out = self._run_fallback(node, messages)
+                out = self._run_fallback(node, messages, prefix)
                 mode = "fallback"
             else:
-                out = self._run_compiled(node, messages)
+                out = self._run_compiled(node, messages, prefix)
                 mode = "compiled"
             state[current] = out
             if self.compaction is not None:

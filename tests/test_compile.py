@@ -147,6 +147,18 @@ def test_budget_limit_stops_run(tmp_path) -> None:
 # --- interface + guards -----------------------------------------------------
 
 
+def test_input_is_shown_in_the_transcript(tmp_path) -> None:
+    # The task input must reach the conversation (the model needs to see it), and
+    # distinct inputs must produce distinct transcripts (so a bench's per-example
+    # cache stays cold instead of reusing an identical prior prefix).
+    runner = compile(import_graph(linear.graph), _client(tmp_path))
+    a = runner.run({"topic": "otters"})
+    b = runner.run({"topic": "quantum computing"})
+    first = a.steps[0].messages[0]["content"]
+    assert "otters" in first and "[task]" in first
+    assert a.steps[-1].messages != b.steps[-1].messages  # input changes the transcript
+
+
 def test_invoke_returns_final_state(tmp_path) -> None:
     runner = compile(import_graph(linear.graph), _client(tmp_path))
     state = runner.invoke({"topic": "otters"})

@@ -49,6 +49,23 @@ def test_compiled_saves_input_cost_vs_separate(tmp_path) -> None:
     assert result.total_cost_saved_pct < result.input_cost_saved_pct
 
 
+def test_savings_are_stable_across_example_count(tmp_path) -> None:
+    # Fairness: a per-example cold cache means savings don't balloon as more
+    # (identically-structured) examples are added — one example's cache must not
+    # subsidize the next.
+    def run(n_examples):
+        return bench(
+            import_graph(linear.graph),
+            [{"input": {"topic": f"t{i}"}} for i in range(n_examples)],
+            make_client=_factory(tmp_path),
+            model=_HAIKU,
+            metric=constant(),
+        ).input_cost_saved_pct
+
+    one, three = run(1), run(3)
+    assert abs(one - three) < 1.0  # stable, not inflated by cross-example reuse
+
+
 def test_quality_unchanged_under_fake_llm_passes_gate(tmp_path) -> None:
     result = bench(
         import_graph(linear.graph),
@@ -134,3 +151,27 @@ def test_modestats_as_dict_is_jsonable() -> None:
     s = ModeStats("compiled", 0.9, 10, 20, 0.5, 0.1, 1234, 2.5)
     d = s.as_dict()
     assert d["mode"] == "compiled" and d["metric_mean"] == 0.9
+
+
+def test_bench_requires_input_key_so_reference_cannot_leak(tmp_path) -> None:
+    # Without an explicit "input", a "reference" field would be fed to the model.
+    with pytest.raises(ValueError, match="no 'input' key"):
+        bench(
+            import_graph(linear.graph),
+            [{"topic": "x", "reference": "secret answer"}],  # no "input" wrapper
+            make_client=_factory(tmp_path),
+            model=_HAIKU,
+            metric=exact_match(),
+        )
+
+
+def test_trials_must_be_positive(tmp_path) -> None:
+    with pytest.raises(ValueError, match="trials must be >= 1"):
+        bench(
+            import_graph(linear.graph),
+            [{"input": {"topic": "x"}}],
+            make_client=_factory(tmp_path),
+            model=_HAIKU,
+            metric=constant(),
+            trials=0,
+        )

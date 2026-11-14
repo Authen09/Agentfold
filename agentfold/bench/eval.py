@@ -97,9 +97,14 @@ def _run_mode(
 ) -> ModeStats:
     scores: list[float] = []
     latency = 0.0
+    reset = getattr(runner.client.provider, "reset_cache", None)
     for _ in range(trials):
         for example in dataset:
-            payload = example.get("input", example)
+            # Each example is an independent conversation: start cold so one
+            # example's cached prefix never subsidizes the next (fair cost).
+            if callable(reset):
+                reset()
+            payload = example["input"]
             t0 = time.monotonic()
             result = runner.run(payload)
             latency += time.monotonic() - t0
@@ -138,6 +143,16 @@ def bench(
     workflow runs on (used to split input vs output cost). The regression gate
     fails if ``separate.metric_mean - compiled.metric_mean > max_quality_drop``.
     """
+    if trials < 1:
+        raise ValueError("trials must be >= 1")
+    # Require an explicit "input" so reference/label fields are never fed to the
+    # model as part of the task (which would leak the answer and inflate quality).
+    missing = [i for i, ex in enumerate(dataset) if "input" not in ex]
+    if missing:
+        raise ValueError(
+            f"examples at index {missing[:5]} have no 'input' key; each golden "
+            'example must be {"input": <graph input>, ...}'
+        )
     all_nodes = list(workflow.nodes)
 
     separate = _run_mode(
