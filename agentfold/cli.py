@@ -303,7 +303,10 @@ def _render_bench(result, spec: str, model: str) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from agentfold import __version__
+
     parser = argparse.ArgumentParser(prog="agentfold", description=__doc__)
+    parser.add_argument("--version", action="version", version=f"agentfold {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     a = sub.add_parser("analyze", help="analyze a LangGraph graph for compilability + cost")

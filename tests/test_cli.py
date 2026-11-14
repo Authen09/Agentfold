@@ -11,6 +11,15 @@ from agentfold.cli import main
 pytest.importorskip("langgraph.graph")
 
 
+def test_version_flag(capsys) -> None:
+    import pytest as _pytest
+
+    with _pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert "agentfold" in capsys.readouterr().out
+
+
 def test_analyze_compilable_text_output(capsys) -> None:
     rc = main(["analyze", "examples.graphs.linear:graph"])
     out = capsys.readouterr().out
