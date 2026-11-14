@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agentfold"
-version = "0.1.0.dev0"
+dynamic = ["version"]
 description = "Compile a LangGraph multi-agent workflow into a single cached conversation, when provably safe."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -45,6 +45,10 @@ dev = [
 
 [project.scripts]
 agentfold = "agentfold.cli:main"
+
+[tool.hatch.version]
+# Single source of truth: agentfold/__init__.py __version__
+path = "agentfold/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["agentfold"]
