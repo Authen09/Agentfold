@@ -27,7 +27,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from agentfold.bench.route_survey import qa_correct
+from agentfold.bench.route_survey import normalize
 
 # --------------------------------------------------------------------------- model
 
@@ -61,50 +61,97 @@ class Task:
 
 
 # --------------------------------------------------------------------------- grading
+#
+# Grading extracts the model's FINAL answer, not the first-or-any match. On hard items
+# the models reason before answering, so first-match extraction grabs stray tokens (the
+# "C" in "C-14", a number mid-calculation) and "any number present" false-positives. We
+# prefer an explicit answer declaration, then a parenthesised letter, then a bare letter,
+# taking the LAST occurrence in each tier; numeric takes the final number; text matches
+# whole words (so "valid" does not match "invalid"). Letters span A-Z (not A-J): BBH
+# tasks such as colored-objects have up to ~18 options, bounded by the real option count.
 
-_PAREN_LETTER = re.compile(r"\(([A-Ja-j])\)")
-_LABELLED_LETTER = re.compile(r"(?:ANSWER|OPTION|CHOICE)\s*(?:IS)?\s*[:\-]?\s*\(?([A-J])\)?")
-_STANDALONE_LETTER = re.compile(r"\b([A-J])\b")
+_DECL_LETTER = re.compile(r"(?:ANSWER|OPTION|CHOICE)\s*(?:IS)?\s*[:\-]?\s*\(?([A-Z])(?![A-Z])")
+_PAREN_LETTER = re.compile(r"\(([A-Z])\)")
+_STANDALONE_LETTER = re.compile(r"(?<![A-Z])([A-Z])(?![A-Z])")
+_OPTION_LABEL = re.compile(r"\(([A-Z])\)")
+
+_NUM = r"-?\d[\d,]*(?:\.\d+)?"
+_FINAL_NUM = re.compile(r"(?:=|ANSWER\s*(?:IS)?\s*[:\-]?)\s*\$?(" + _NUM + r")")
+_ANY_NUM = re.compile(_NUM)
 
 
-def _in_range(letter: str, n_choices: int) -> bool:
-    if not letter:
-        return False
-    if n_choices <= 0:
-        return "A" <= letter <= "J"
-    return "A" <= letter <= chr(ord("A") + n_choices - 1)
+def _range_hi(n_choices: int) -> str:
+    return "Z" if n_choices <= 0 else chr(ord("A") + n_choices - 1)
+
+
+def _last_in_range(rx: re.Pattern[str], text_up: str, hi: str) -> str | None:
+    found = [m.group(1) for m in rx.finditer(text_up) if "A" <= m.group(1) <= hi]
+    return found[-1] if found else None
 
 
 def extract_letter(answer_text: str, n_choices: int = 0) -> str | None:
-    """Best-effort extraction of the chosen option letter from a model answer.
+    """Extract the chosen option letter, preferring the model's FINAL answer.
 
-    Tries, in order: the whole answer is a single letter; a "(C)" form; a labelled
-    "Answer: C" form; the first standalone A-J letter. ``n_choices`` bounds the valid
-    range (0 = any A-J, used when the option count is unknown, e.g. inline-choice BBH).
+    Valid range is A..(A+n_choices-1), or A-Z when ``n_choices<=0`` (option count
+    unknown). Tries strongest-first — an "Answer: X" declaration, a "(X)" form, a bare
+    letter — and within the first tier that matches takes the LAST occurrence, so a final
+    answer wins over letters mentioned earlier while reasoning.
     """
     s = answer_text.strip()
-    if len(s) == 1 and s.upper().isalpha():
-        c = s.upper()
-        return c if _in_range(c, n_choices) else None
+    hi = _range_hi(n_choices)
+    if len(s) == 1 and s.isalpha() and "A" <= s.upper() <= hi:
+        return s.upper()
     up = s.upper()
-    for rx in (_PAREN_LETTER, _LABELLED_LETTER, _STANDALONE_LETTER):
-        for m in rx.finditer(up):
-            c = m.group(1).upper()
-            if _in_range(c, n_choices):
-                return c
+    for rx in (_DECL_LETTER, _PAREN_LETTER, _STANDALONE_LETTER):
+        got = _last_in_range(rx, up, hi)
+        if got is not None:
+            return got
     return None
+
+
+def extract_final_number(answer_text: str) -> float | None:
+    """Extract the final numeric answer (not any number the model mentions).
+
+    Prefers the last number tied to an answer marker ("= 40", "answer is 40"); otherwise
+    the last number token overall, since reasoning answers put the conclusion last.
+    """
+    up = answer_text.upper()
+    marked = [m.group(1) for m in _FINAL_NUM.finditer(up)]
+    pool = marked if marked else _ANY_NUM.findall(answer_text)
+    if not pool:
+        return None
+    try:
+        return float(pool[-1].replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _n_choices(example: dict[str, Any]) -> int:
+    choices = example.get("choices") or ()
+    if choices:
+        return len(choices)
+    # BBH carries its options inline in the question; derive the range from the labels.
+    labels = {m.group(1) for m in _OPTION_LABEL.finditer(str(example.get("question", "")))}
+    return (ord(max(labels)) - ord("A") + 1) if labels else 0
 
 
 def grade_example(answer_text: str, example: dict[str, Any]) -> bool:
     """Grade one model answer against an example dict (dispatch on ``kind``)."""
     kind = example.get("kind", "text")
-    ref = str(example.get("answer", ""))
+    ref = str(example.get("answer", "")).strip()
     if kind == "mc":
-        n = len(example.get("choices") or ())
-        got = extract_letter(answer_text, n)
-        return got is not None and got == ref.strip().upper()
-    # numeric + text reuse the route survey's deterministic grader
-    return qa_correct(answer_text, ref)
+        got = extract_letter(answer_text, _n_choices(example))
+        return got is not None and got == ref.upper()
+    if kind == "numeric":
+        ref_num = extract_final_number(ref)
+        got_num = extract_final_number(answer_text)
+        return got_num is not None and ref_num is not None and abs(got_num - ref_num) < 1e-9
+    # text: whole-word or exact match (so "valid" does not match "invalid")
+    r = normalize(ref)
+    if not r:
+        return False
+    a = normalize(answer_text)
+    return a == r or re.search(r"\b" + re.escape(r) + r"\b", a) is not None
 
 
 def grade(task: Task, answer_text: str) -> bool:

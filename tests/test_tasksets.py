@@ -62,8 +62,29 @@ def test_extract_letter_forms() -> None:
 def test_extract_letter_respects_range() -> None:
     assert ts.extract_letter("E", 4) is None  # options only A-D
     assert ts.extract_letter("D", 4) == "D"
-    assert ts.extract_letter("Z", 0) is None  # Z beyond A-J even when unbounded
+    assert ts.extract_letter("K", 10) is None  # MMLU-Pro is A-J
+    # Range now spans A-Z when the option count is unknown (BBH has options past J).
+    assert ts.extract_letter("Z", 0) == "Z"
+    assert ts.extract_letter("P", 18) == "P"  # BBH colored-objects, ref past J
     assert ts.extract_letter("no letter here!") is None
+
+
+def test_extract_letter_prefers_final_answer() -> None:
+    # the "C" in "C-14" must not beat the real final answer
+    assert ts.extract_letter("Using C-14 decay, the answer is E", 9) == "E"
+    # a letter mentioned while reasoning loses to the declared choice
+    assert ts.extract_letter("(A) is wrong; the answer is (B)", 4) == "B"
+    assert ts.extract_letter("between B and D, I pick D", 4) == "D"
+    # "answer is OPTION A" must capture A, not the O in OPTION
+    assert ts.extract_letter("the answer is option A", 10) == "A"
+
+
+def test_extract_final_number() -> None:
+    assert ts.extract_final_number("The answer is 40.") == 40.0
+    assert ts.extract_final_number("40 items at $3 = 120") == 120.0  # final, not 40
+    assert ts.extract_final_number("answer: 3.5") == 3.5
+    assert ts.extract_final_number("about 1,024") == 1024.0
+    assert ts.extract_final_number("no numbers here") is None
 
 
 def test_grade_example_mc() -> None:
@@ -79,6 +100,29 @@ def test_grade_example_numeric_and_text() -> None:
     assert ts.grade_example("it is 1024.", {"kind": "numeric", "answer": "1024"}) is True
     assert ts.grade_example("512", {"kind": "numeric", "answer": "1024"}) is False
     assert ts.grade_example("Yes, valid", {"kind": "text", "answer": "yes"}) is True
+
+
+def test_grade_example_numeric_no_false_positive_on_midcalc() -> None:
+    # final answer is 120; the reference 40 appears mid-reasoning but is NOT the answer
+    ex = {"kind": "numeric", "answer": "40"}
+    assert ts.grade_example("40 items at $3 each = 120", ex) is False
+    # and the converse: the real final answer is graded right
+    right = {"kind": "numeric", "answer": "120"}
+    assert ts.grade_example("40 items at $3 each = 120", right) is True
+
+
+def test_grade_example_text_whole_word() -> None:
+    assert ts.grade_example("invalid", {"kind": "text", "answer": "valid"}) is False
+    assert ts.grade_example("This argument is valid.", {"kind": "text", "answer": "valid"}) is True
+
+
+def test_grade_example_mc_bbh_range_from_question() -> None:
+    # BBH carries options inline and choices is empty; the range is derived from labels
+    q = "Options:\n(A) a (B) b (C) c (D) d (E) e (F) f (P) p (Q) q (R) r\n\nletter?"
+    ex = {"kind": "mc", "answer": "R", "choices": [], "question": q}
+    assert ts.grade_example("R", ex) is True  # past J, now extractable
+    assert ts.grade_example("The answer is R.", ex) is True
+    assert ts.grade_example("Q", ex) is False  # wrong letter, still in range
 
 
 def test_grade_task_wrapper() -> None:
