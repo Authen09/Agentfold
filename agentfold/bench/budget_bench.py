@@ -160,9 +160,14 @@ def make_react_solver(
     *,
     tools_factory: Callable[[], list[Any]] | None = None,
     max_steps: int = 8,
+    prompt_fn: Callable[[GaiaTask, float], str] | None = None,
+    label: str = "budget:react",
 ) -> Solver:
     """A tool-using ReAct solver: a smolagents CodeAgent metered through BudgetedClient.
 
+    ``prompt_fn(task, budget)`` builds the agent's task prompt; the default is the raw
+    question plus the GAIA answer-format hint. Overriding it drives the Budget-Aware
+    Prompt baseline (tell the agent its budget) without duplicating the agent plumbing.
     smolagents is imported lazily, so importing this module never requires it.
     """
     from agentfold.budget.smol_model import make_budgeted_model
@@ -173,15 +178,20 @@ def make_react_solver(
 
         return [DuckDuckGoSearchTool()]
 
+    def _default_prompt(task: GaiaTask, budget_usd: float) -> str:
+        return task.question + GAIA_ANSWER_HINT
+
+    build = prompt_fn or _default_prompt
+
     def solve(task: GaiaTask, budget_usd: float) -> AnswerResult:
         from smolagents import CodeAgent  # lazy
 
         client = BudgetedClient(provider_factory(), max_usd=budget_usd)
-        model = make_budgeted_model(client, model_id, label="budget:react")
+        model = make_budgeted_model(client, model_id, label=label)
         tools = (tools_factory or _default_tools)()
         agent = CodeAgent(tools=tools, model=model, verbosity_level=0, max_steps=max_steps)
         try:
-            result = agent.run(task.question + GAIA_ANSWER_HINT)
+            result = agent.run(build(task, budget_usd))
             return AnswerResult(answer=str(result).strip(), cost_usd=client.spent_usd)
         except BudgetExceeded:
             return AnswerResult(answer="", cost_usd=client.spent_usd, error="budget_exceeded")
