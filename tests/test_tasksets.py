@@ -7,6 +7,9 @@ from typing import Any
 import pytest
 
 from agentfold.bench import tasksets as ts
+from agentfold.bench.route_survey import run_survey
+from agentfold.llm.client import BudgetedClient
+from agentfold.llm.types import LLMResponse, Usage
 
 # --- adapters (fixture rows mirror each benchmark's real schema) -------------
 
@@ -123,6 +126,55 @@ def test_default_mix_and_dataset_shape() -> None:
     assert ds[0]["kind"] == "mc" and ds[0]["question"] == "q"
     # run_survey consumes {"question", "answer"}; both present
     assert {"question", "answer", "id"} <= set(ds[0])
+
+
+# --- live schema check (skipped unless --live) ------------------------------
+
+
+# --- run_survey + example_grader dispatch (offline, scripted provider) -------
+
+
+class _Script:
+    def __init__(self, table: dict[tuple[str, str], str]) -> None:
+        self.table = table
+
+    def complete(self, *, model: str, system: str, messages: Any, cache: bool = False) -> Any:
+        q = messages[-1]["content"]
+        return LLMResponse(
+            text=self.table.get((model, q), ""),
+            model=model,
+            usage=Usage(input_tokens=10, output_tokens=2),
+        )
+
+
+def test_run_survey_with_example_grader_dispatches_by_kind(tmp_path: Any) -> None:
+    cheap, full = "claude-haiku-5-5", "claude-sonnet-5-5"  # priced models
+    mc = ts.Task("mmlu_pro:1", "Pick.\nA) x\nB) y\n\nletter?", "B", "mc", "mmlu_pro", ("x", "y"))
+    num = ts.Task("gsm8k:1", "2+2?\n\nfinal number.", "4", "numeric", "gsm8k")
+    ds = ts.tasks_to_dataset([mc, num])
+    qmc, qnum = ds[0]["question"], ds[1]["question"]
+    script = _Script(
+        {
+            (cheap, qmc): "A",  # mc WRONG
+            (cheap, qnum): "4",  # numeric right
+            (full, qmc): "B",  # mc right
+            (full, qnum): "4",  # numeric right
+        }
+    )
+    counter = {"i": 0}
+
+    def mk() -> BudgetedClient:
+        counter["i"] += 1
+        return BudgetedClient(script, max_usd=1e9, log_path=tmp_path / f"s{counter['i']}.jsonl")
+
+    res = run_survey(
+        ds, make_client=mk, cheap_model=cheap, full_model=full, example_grader=ts.grade_example
+    )
+    assert res.n == 2
+    assert res.cheap_quality == 0.5  # numeric right, mc wrong
+    assert res.full_quality == 1.0
+    assert res.needs_full == 0.5  # the mc item: full right, cheap wrong
+    assert res.headroom == 0.5
 
 
 # --- live schema check (skipped unless --live) ------------------------------

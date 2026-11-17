@@ -27,6 +27,9 @@ _WS = re.compile(r"\s+")
 _PUNCT = re.compile(r"[^\w\s.]")
 
 Grader = Callable[[str, str], bool]
+# A grader that sees the whole example dict (needed for per-item kind/choices, e.g. the
+# mixed task set, where grading dispatches on example["kind"]).
+ExampleGrader = Callable[[str, dict[str, Any]], bool]
 
 _DEFAULT_SYSTEM = "Answer with only the final answer, as briefly as possible. No explanation."
 
@@ -154,6 +157,7 @@ def run_survey(
     cheap_model: str,
     full_model: str,
     grader: Grader = qa_correct,
+    example_grader: ExampleGrader | None = None,
     system: str = _DEFAULT_SYSTEM,
     reference_key: str = "answer",
     prices: dict[str, ModelPrice] | None = None,
@@ -163,6 +167,10 @@ def run_survey(
     ``make_client`` is a zero-arg factory returning a fresh budgeted client (one per
     tier, so each tier's spend is isolated). Each example is ``{"question", "answer",
     "id"?}``.
+
+    If ``example_grader`` is given, it grades each tier's answer against the whole
+    example dict (used for mixed task sets whose grading depends on ``example["kind"]``);
+    otherwise the scalar ``grader(answer, reference)`` is used.
     """
     cheap_client, full_client = make_client(), make_client()
     result = SurveyResult(cheap_model=cheap_model, full_model=full_model)
@@ -180,11 +188,17 @@ def run_survey(
         ref = str(ex.get(reference_key, ""))
         cheap_ans = ask(cheap_client, cheap_model, q)
         full_ans = ask(full_client, full_model, q)
+        if example_grader is not None:
+            cheap_ok = example_grader(cheap_ans, ex)
+            full_ok = example_grader(full_ans, ex)
+        else:
+            cheap_ok = grader(cheap_ans, ref)
+            full_ok = grader(full_ans, ref)
         result.items.append(
             ItemResult(
                 id=str(ex.get("id", i)),
-                cheap_correct=grader(cheap_ans, ref),
-                full_correct=grader(full_ans, ref),
+                cheap_correct=cheap_ok,
+                full_correct=full_ok,
                 cheap_answer=cheap_ans,
                 full_answer=full_ans,
             )
