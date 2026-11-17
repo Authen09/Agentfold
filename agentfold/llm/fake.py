@@ -64,6 +64,7 @@ class FakeLLM:
         system: str | None,
         messages: list[Message],
         cache: bool = False,
+        stop_sequences: list[str] | None = None,
     ) -> LLMResponse:
         self.calls += 1
         if not messages:

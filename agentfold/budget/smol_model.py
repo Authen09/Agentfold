@@ -93,14 +93,21 @@ def budgeted_generate(
     smol_messages: Any,
     *,
     label: str = "budget:smol",
+    stop_sequences: list[str] | None = None,
 ) -> LLMResponse:
     """Metered core: translate messages and make one budgeted provider call.
 
-    Raises ``BudgetExceeded`` (from the client) if the call would push spend over B.
-    smolagents-free and fully testable with a scripted/Fake provider.
+    ``stop_sequences`` (smolagents' code-block terminators) are forwarded so the
+    model stops cleanly at the end of a tool/code block instead of running on and
+    hallucinating the observation — which both wastes output tokens and corrupts
+    the agent transcript. Raises ``BudgetExceeded`` (from the client) if the call
+    would push spend over B. smolagents-free and testable with a Fake provider.
     """
     system, turns = to_provider_messages(smol_messages)
-    return client.call(model=model_id, messages=turns, system=system, label=label)
+    return client.call(
+        model=model_id, messages=turns, system=system, label=label,
+        stop_sequences=stop_sequences,
+    )
 
 
 def make_budgeted_model(
@@ -125,7 +132,10 @@ def make_budgeted_model(
             tools_to_call_from: Any = None,
             **kwargs: Any,
         ) -> Any:
-            resp = budgeted_generate(client, model_id, messages, label=label)
+            stop = list(stop_sequences) if stop_sequences else None
+            resp = budgeted_generate(
+                client, model_id, messages, label=label, stop_sequences=stop
+            )
             return ChatMessage(
                 role=MessageRole.ASSISTANT,
                 content=resp.text,

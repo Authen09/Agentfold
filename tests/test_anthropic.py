@@ -69,3 +69,32 @@ def test_timeout_and_retries_stored() -> None:
     p = AnthropicProvider(timeout=30.0, max_retries=2, client=_RecorderClient())
     assert p.timeout == 30.0
     assert p.max_retries == 2
+
+
+def test_stop_sequences_forwarded_when_present() -> None:
+    # smolagents' CodeAgent passes stop sequences (e.g. the code-block terminator);
+    # the adapter must forward them so generation stops cleanly instead of running on.
+    p = AnthropicProvider(client=_RecorderClient())
+    p.complete(
+        model="claude-sonnet-5-5", system="s",
+        messages=[{"role": "user", "content": "x"}],
+        stop_sequences=["</code>", "Observation:"],
+    )
+    assert p._client.last_kwargs["stop_sequences"] == ["</code>", "Observation:"]
+
+
+def test_stop_sequences_omitted_when_none_or_empty_and_filtered() -> None:
+    p = AnthropicProvider(client=_RecorderClient())
+    # default: nothing sent
+    p.complete(model="claude-haiku-5-5", system="s",
+               messages=[{"role": "user", "content": "x"}])
+    assert "stop_sequences" not in p._client.last_kwargs
+    # empty list: nothing sent
+    p.complete(model="claude-haiku-5-5", system="s",
+               messages=[{"role": "user", "content": "x"}], stop_sequences=[])
+    assert "stop_sequences" not in p._client.last_kwargs
+    # empties filtered out; >4 capped to the API's limit of 4
+    p.complete(model="claude-haiku-5-5", system="s",
+               messages=[{"role": "user", "content": "x"}],
+               stop_sequences=["", "a", "b", "c", "d", "e"])
+    assert p._client.last_kwargs["stop_sequences"] == ["a", "b", "c", "d"]

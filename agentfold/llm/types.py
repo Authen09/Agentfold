@@ -92,4 +92,5 @@ class Provider(Protocol):
         system: str | None,
         messages: list[Message],
         cache: bool = False,
+        stop_sequences: list[str] | None = None,
     ) -> LLMResponse: ...

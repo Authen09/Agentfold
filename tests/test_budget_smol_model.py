@@ -122,6 +122,35 @@ def test_budgeted_generate_routes_and_meters(tmp_path: Path) -> None:
     assert (tmp_path / "r.jsonl").read_text().count("\n") == 1
 
 
+class _StopRecorder:
+    """Records stop_sequences it receives (accepts the optional kwarg)."""
+
+    def __init__(self) -> None:
+        self.last_stop: Any = "UNSET"
+
+    def complete(self, *, model: str, system: str | None, messages: Any,
+                 cache: bool = False, stop_sequences: Any = None) -> LLMResponse:
+        self.last_stop = stop_sequences
+        return LLMResponse(text="A", model=model, usage=Usage(input_tokens=1, output_tokens=1))
+
+
+def test_budgeted_generate_forwards_stop_sequences(tmp_path: Path) -> None:
+    rec = _StopRecorder()
+    client = BudgetedClient(rec, max_usd=1.0, log_path=tmp_path / "r.jsonl")
+    sm.budgeted_generate(
+        client, "claude-haiku-5-5", [{"role": "user", "content": "Q"}],
+        stop_sequences=["</code>"],
+    )
+    assert rec.last_stop == ["</code>"]
+
+
+def test_budgeted_generate_without_stop_sequences_passes_none(tmp_path: Path) -> None:
+    rec = _StopRecorder()
+    client = BudgetedClient(rec, max_usd=1.0, log_path=tmp_path / "r.jsonl")
+    sm.budgeted_generate(client, "claude-haiku-5-5", [{"role": "user", "content": "Q"}])
+    assert rec.last_stop is None
+
+
 # --- budget backstop invariant (the board's #1 condition) ---------------------
 
 

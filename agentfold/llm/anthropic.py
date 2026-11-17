@@ -87,6 +87,7 @@ class AnthropicProvider:
         system: str | None,
         messages: list[Message],
         cache: bool = False,
+        stop_sequences: list[str] | None = None,
     ) -> LLMResponse:
         kwargs: dict[str, Any] = {
             "model": model,
@@ -99,6 +100,11 @@ class AnthropicProvider:
         if cache:
             # Auto-cache the last cacheable block (the growing prefix).
             kwargs["cache_control"] = {"type": "ephemeral"}
+        if stop_sequences:
+            # Drop empties; the API accepts at most 4 stop sequences.
+            seqs = [s for s in stop_sequences if s][:4]
+            if seqs:
+                kwargs["stop_sequences"] = seqs
         kwargs["thinking"] = self._thinking_payload(model)
 
         resp = self._client.messages.create(**kwargs)
