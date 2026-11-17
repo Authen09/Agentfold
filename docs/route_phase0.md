@@ -131,41 +131,54 @@ reasoning benchmarks from the HuggingFace Hub and normalizes them to one gradeab
 a routable gradient — **GSM8K** (numeric), **BBH** (reasoning MC), **MMLU-Pro** (hard
 graduate MC). `run_survey` grades per-kind via the additive `example_grader` hook.
 
-Re-ran the headroom survey over **119 mixed items** (40 GSM8K / 39 BBH / 40 MMLU-Pro),
+Ran the headroom survey over **119 mixed items** (40 GSM8K / 39 BBH / 40 MMLU-Pro),
 CHEAP = `claude-haiku-5-5` vs FULL = `claude-sonnet-5-5`, 238 live calls, cost ~$0.11.
+The first run exposed grader defects (below), so the grader was hardened (commit
+`51081c0`) and the survey re-run on the identical items — the numbers here are the
+hardened ones.
 
-| Metric | Toy set (2026-11-15) | **Mixed set (2026-11-17)** |
+| Metric | Toy set (2026-11-15) | **Mixed set, hardened (2026-11-17)** |
 |---|---|---|
-| CHEAP quality | 0.958 | **0.672** |
-| FULL quality | 0.958 | **0.824** |
-| Headroom | 1.00 | 0.798 |
-| **Needs FULL** | **0.00** | **0.202** |
-| Cost ratio (FULL/CHEAP) | 20.1× | 22.6× |
-| Total spend | ~$0.004 | ~$0.113 |
+| CHEAP quality | 0.958 | **0.639** |
+| FULL quality | 0.958 | **0.891** |
+| Headroom | 1.00 | 0.731 |
+| **Needs FULL** | **0.00** | **0.269** |
+| Cost ratio (FULL/CHEAP) | 20.1× | 22.1× |
+| Total spend | ~$0.004 | ~$0.11 |
 
-**By source:** GSM8K `needs_full` 12/40 (30%), MMLU-Pro 8/40 (20%), BBH 4/39 (10%) —
-the multi-step arithmetic discriminated the tiers most.
+**By source:** GSM8K `needs_full` 15/40 (38%), MMLU-Pro 12/40 (30%), BBH 5/39 (13%) —
+the multi-step arithmetic discriminated the tiers most. By kind: numeric 15/40 (38%),
+MC 17/79 (22%).
 
-**Oracle headroom.** `cheap-right-or-full-right` = 0.874, `both-wrong` = 0.126. A
-perfect-foresight router (serve CHEAP, escalate only the ~20% CHEAP gets wrong that FULL
-gets right) could reach **~0.87 quality — above always-FULL's 0.82 — at ~1/5 the cost**,
-because ~5% of items are ones CHEAP gets right and FULL gets wrong. There is now a
-genuine routable gap for a predictor to chase.
+**Oracle headroom.** `cheap-right-or-full-right` = 0.908, `both-wrong` = 0.092. A
+perfect-foresight router (serve CHEAP, escalate only the ~27% CHEAP gets wrong that FULL
+gets right) could reach **~0.91 quality — above always-FULL's 0.89 — at a fraction of the
+cost** (CHEAP is 22× cheaper and handles ~73% of queries). There is a genuine routable
+gap for a predictor to chase.
 
 ### Recorded decision (2026-11-17): PROCEED to router Phase 1
 
-`needs_full ≈ 20%` (vs 0% on the toy set) clears the headroom gate for real. The task
+`needs_full ≈ 27%` (vs 0% on the toy set) clears the headroom gate for real. The task
 set discriminates the tiers and an oracle beats both always-CHEAP and always-FULL. The
 blocker that stopped both companions — no discriminating graded task set — is resolved
 by the shared harness (`bench/tasksets.py`). Next: router Phase 1 (oracle + baselines)
 to measure how much of the oracle gap a real predictor captures, and whether it beats
 the cheap "escalate on low confidence" baseline.
 
-**Caveat — absolute quality is noisy (under-estimated); harden before trusting Acc.**
-The MC grader extracts the first standalone A–J letter; on hard items the models reason
-instead of emitting a bare letter, so a stray capital (e.g. the "C" in "C-14", or a
-variable name) can be grabbed as the answer and score a correct response wrong. This
-deflates both tiers' measured quality and makes `needs_full` likely an *under*-estimate
-of the true routable slice. The go/no-go signal (`needs_full` ≫ 0) is robust to this;
-the absolute Acc values are not yet. **First task of Phase 1:** harden MC grading
-(prefer a letter after "answer"/the final letter, or constrain decoding) and re-measure.
+### Grader hardening (commit `51081c0`) — the before/after
+
+The first run's grader distorted the absolute Acc (the go/no-go signal was never at
+risk). Four defects, all fixed and unit-tested in `tests/test_tasksets.py`:
+
+1. **MC letters capped at A–J**, but BBH tasks have up to ~18 options — items with refs
+   past J were scored wrong though both models answered them. Now A–Z, bounded by the
+   real option count.
+2. **First-letter grab** — the "C" in "C-14" beat the real answer. Now prefers an
+   explicit declaration > "(X)" > bare letter, taking the *last* (final) occurrence.
+3. **Numeric "any number present"** false-positived when the right number appeared
+   mid-calculation. Now takes the *final* number.
+4. **Text substring** — "valid" matched "invalid". Now whole-word.
+
+Effect on the identical 119 items: FULL 0.824 → **0.891** (was under-credited by #1/#2),
+CHEAP 0.672 → **0.639** (over-credited by #3), so `needs_full` 0.202 → **0.269** — a
+larger, cleaner routable slice. Absolute Acc is now trustworthy for Phase 1 baselines.
