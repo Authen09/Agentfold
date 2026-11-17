@@ -35,6 +35,9 @@ langgraph = ["langgraph>=0.2"]
 crewai = ["crewai>=1.0"]  # Python <= 3.13; the importer itself is dependency-free
 anthropic = ["anthropic>=0.39"]
 openai = ["openai>=1.40"]
+# Graded reasoning benchmarks for the shared task-set harness (bench/tasksets.py).
+# Loaded lazily at runtime; offline tests monkeypatch the loader, so this stays optional.
+eval = ["datasets>=2.19"]
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
