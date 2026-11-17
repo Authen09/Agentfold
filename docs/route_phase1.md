@@ -104,6 +104,37 @@ clears. **Next: Phase 2 — implement `tiers.py` / `policy.py` / `features.py`**
 tiers over agentfold runners + a fixed-tier control policy), then Phase 3's cascade router,
 which is the first real candidate to convert this ceiling into measured savings.
 
+## Robustness checks (2026-11-17)
+
+Added to keep the go/no-go from resting on a single point estimate. All offline, in
+`route_baselines.py`, covered by tests.
+
+**Bootstrap 95% CIs** (resample the 119 items with replacement, `n_boot=5000`, seed 0):
+
+| Quantity | Point | 95% CI |
+|---|---|---|
+| Oracle saving vs always-FULL | 44.9% | **[32.8%, 59.2%]** |
+| Quality gap (FULL − CHEAP) | 25.2 pp | **[16.8, 33.6] pp** |
+| Oracle quality | 0.908 | [0.857, 0.958] |
+
+The oracle saving's lower bound is still ~33% — the ceiling stays large under resampling.
+The quality gap's CI excludes zero, so CHEAP is genuinely worse than FULL (there is
+something to route), not a sampling fluke.
+
+**Oracle cost sensitivity.** The 44.9% uses the fair convention (escalate the 11 futile
+both-wrong queries to FULL, as a real low-confidence router would). The cost *floor* —
+serving those CHEAP (same quality, lower cost) — is **62.6%**. So a perfect router's saving
+is bracketed **[45%, 63%]**; 45% is the conservative figure.
+
+**Naive heuristics, hardened.** Beyond length, I swept word-count and a length-OR-keyword
+union and ran a strict test: does any rule **Pareto-beat** the random line at its own
+escalation rate (higher quality *and* not higher cost)? **None does** — across the full
+length (100–2000 chars), word-count (10–400 words) and keyword sweep, no naive rule beats
+random by any quality margin at equal-or-lower cost. The keyword rule is the only one with a
+faint signal (~+3 pp quality over the random line at equal cost) but it pays slightly more
+than random at the same escalation rate and sits far below the oracle frontier. Conclusion
+holds and is stronger: **zero-effort query features do not capture the ceiling.**
+
 ### Honest caveats
 
 - **Quality ceiling, not perfection.** The oracle leaves 11/119 (9.2%) wrong because
@@ -111,7 +142,12 @@ which is the first real candidate to convert this ceiling into measured savings.
 - **One sample per tier.** Each tier is a single pass; self-consistency / multi-sample
   tiers (a wider quality gap) are out of scope until Phase 8.
 - **Single task mix, n=119.** The 45% ceiling is specific to this GSM8K/BBH/MMLU-Pro blend
-  and sample. It is a headroom estimate, not a production SLA; Phase 5 re-measures a real
-  router end-to-end with trials.
+  and sample (bootstrap 95% CI [33%, 59%], above). It is a headroom estimate, not a
+  production SLA; Phase 5 re-measures a real router end-to-end with trials.
+- **Artifact not yet self-validating.** `route_survey_mixed.jsonl` stores each tier's
+  correctness *flag* and true cost, but not the raw model answer text (which survived only
+  truncated in the run output), so the flags can't be re-graded offline from the artifact
+  alone. They were cross-checked against `route_phase0.md` aggregates (and are locked by a
+  test). Capturing raw answers for offline re-grading would need a ~$0.11 live re-run.
 - **Oracle needs labels.** It peeks at correctness, so it is unbuildable — it bounds what
   a real router (which must *predict* difficulty, paying its own classifier cost) can reach.

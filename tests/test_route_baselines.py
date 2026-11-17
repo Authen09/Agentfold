@@ -168,6 +168,67 @@ def test_strategy_as_dict_and_props() -> None:
     assert abs(s.full_rate - 0.5) < 1e-9
 
 
+def test_oracle_cheap_on_futile_is_cost_floor() -> None:
+    items = _items()
+    o = rb.oracle(items)
+    o_floor = rb.oracle(items, escalate_futile=False)
+    # same quality (futile items are wrong either way), but strictly cheaper:
+    # item D (both wrong) is served cheap ($1) instead of full ($10).
+    assert o_floor.n_correct == o.n_correct == 3
+    assert o_floor.cost_usd < o.cost_usd
+    assert o_floor.cost_usd == 1.0 + 10.0 + 1.0 + 1.0  # A,C,D cheap; B full
+    assert o_floor.n_full == 1  # only B (the genuine needs_full item)
+
+
+def test_by_word_count_decider() -> None:
+    items = [
+        rb.RouteItem("A", "s", "t", "one two three four five", "x", False, True, 1.0, 10.0),
+        rb.RouteItem("B", "s", "t", "short", "x", True, True, 1.0, 10.0),
+    ]
+    dec = rb.by_word_count(3)
+    assert dec(items[0]) is True and dec(items[1]) is False
+
+
+def test_any_of_combinator() -> None:
+    items = _items()
+    # length OR keyword: B/D are long (len decider), none has the keyword here
+    combined = rb.any_of(rb.by_length(20), rb.by_keyword(["nonexistent-token"]))
+    assert {it.id for it in items if combined(it)} == {"B", "D"}
+    # with a keyword that matches A ("short q" has no kw; use "short"):
+    combined2 = rb.any_of(rb.by_length(1000), rb.by_keyword(["short"]))
+    assert {it.id for it in items if combined2(it)} == {"A", "C"}
+
+
+def test_bootstrap_ci_is_deterministic_and_ordered() -> None:
+    items = rb.load_route_items(_ARTIFACT)
+    stat = lambda s: rb.savings(rb.oracle(s), rb.always_full(s))  # noqa: E731
+    lo1, hi1 = rb.bootstrap_ci(items, stat, n_boot=500, seed=7)
+    lo2, hi2 = rb.bootstrap_ci(items, stat, n_boot=500, seed=7)
+    assert (lo1, hi1) == (lo2, hi2)  # same seed -> identical
+    assert lo1 <= hi1
+    point = rb.savings(rb.oracle(items), rb.always_full(items))
+    assert lo1 <= point <= hi1  # the CI brackets the point estimate
+    # a different seed gives a (slightly) different interval
+    assert rb.bootstrap_ci(items, stat, n_boot=500, seed=8) != (lo1, hi1)
+
+
+def test_bootstrap_ci_collapses_when_no_variance() -> None:
+    # every item identical -> every resample identical -> zero-width CI at the value
+    items = [rb.RouteItem(str(i), "s", "t", "q", "x", True, True, 1.0, 10.0) for i in range(10)]
+    lo, hi = rb.bootstrap_ci(items, lambda s: rb.always_cheap(s).quality, n_boot=50, seed=1)
+    assert lo == hi == 1.0
+
+
+def test_percentile_linear_interpolation() -> None:
+    vals = [0.0, 1.0, 2.0, 3.0, 4.0]
+    assert rb._percentile(vals, 50) == 2.0
+    assert rb._percentile(vals, 25) == 1.0
+    assert rb._percentile(vals, 0) == 0.0
+    assert rb._percentile(vals, 100) == 4.0
+    assert rb._percentile([], 50) == 0.0
+    assert rb._percentile([7.0], 33) == 7.0
+
+
 # --- regression lock on the real committed survey artifact (offline) ----------
 
 _ARTIFACT = Path(__file__).resolve().parent.parent / "docs" / "route_survey_mixed.jsonl"

@@ -23,6 +23,7 @@ cost of whichever tier it chose — no averaging, no fabrication (hard rule #9).
 from __future__ import annotations
 
 import json
+import random
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -147,14 +148,19 @@ def always_full(items: Sequence[RouteItem]) -> Strategy:
     return evaluate(items, lambda it: True, "always-FULL")
 
 
-def oracle(items: Sequence[RouteItem]) -> Strategy:
+def oracle(items: Sequence[RouteItem], *, escalate_futile: bool = True) -> Strategy:
     """Perfect per-query router: stay CHEAP when CHEAP is right, else escalate to FULL.
 
-    Serves the cheapest correct tier for every query; for queries no tier gets right
-    it still escalates to FULL (best effort). Its quality is the cheap-or-full-right
-    ceiling and its cost is the minimum any router could pay to reach that quality.
+    Serves the cheapest correct tier for every query. For "futile" queries no tier gets
+    right, ``escalate_futile=True`` (default) still pays FULL — the fair, conservative
+    convention, since a real router can't know a query is futile and would escalate on
+    low confidence. ``escalate_futile=False`` serves those CHEAP instead (same quality,
+    lower cost): the absolute cost floor. Oracle quality is the cheap-or-full-right
+    ceiling either way; the two costs bracket what a perfect router would pay.
     """
-    return evaluate(items, lambda it: not it.cheap_correct, "oracle")
+    if escalate_futile:
+        return evaluate(items, lambda it: not it.cheap_correct, "oracle")
+    return evaluate(items, lambda it: it.needs_full, "oracle(cheap-on-futile)")
 
 
 def by_length(threshold_chars: int) -> Decider:
@@ -173,6 +179,24 @@ def by_keyword(keywords: Iterable[str] = MATH_KEYWORDS) -> Decider:
     def decide(it: RouteItem) -> bool:
         q = it.question.lower()
         return any(k in q for k in kws)
+
+    return decide
+
+
+def by_word_count(threshold_words: int) -> Decider:
+    """Naive router: escalate to FULL when the question has at least this many words."""
+
+    def decide(it: RouteItem) -> bool:
+        return len(it.question.split()) >= threshold_words
+
+    return decide
+
+
+def any_of(*deciders: Decider) -> Decider:
+    """Combine deciders: escalate to FULL if ANY of them would (a union heuristic)."""
+
+    def decide(it: RouteItem) -> bool:
+        return any(d(it) for d in deciders)
 
     return decide
 
@@ -211,3 +235,47 @@ def savings(strategy: Strategy, baseline: Strategy) -> float:
     if baseline.cost_usd == 0:
         return 0.0
     return 1.0 - strategy.cost_usd / baseline.cost_usd
+
+
+# --- robustness: bootstrap confidence intervals -------------------------------
+
+Statistic = Callable[[Sequence[RouteItem]], float]
+
+
+def _percentile(sorted_vals: list[float], pct: float) -> float:
+    """Linear-interpolation percentile of an already-sorted list."""
+    if not sorted_vals:
+        return 0.0
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    k = (len(sorted_vals) - 1) * (pct / 100.0)
+    lo = int(k)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    frac = k - lo
+    return sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac
+
+
+def bootstrap_ci(
+    items: Sequence[RouteItem],
+    statistic: Statistic,
+    *,
+    n_boot: int = 2000,
+    seed: int = 0,
+    alpha: float = 0.05,
+) -> tuple[float, float]:
+    """Seeded bootstrap CI for ``statistic`` over resampled items (deterministic).
+
+    Resamples the items with replacement ``n_boot`` times, recomputing ``statistic``
+    each time, and returns the central ``1 - alpha`` percentile interval. Used to put an
+    error bar on single-sample measurements (the n=119 oracle saving, quality gap, …).
+    """
+    n = len(items)
+    if n == 0:
+        return 0.0, 0.0
+    rng = random.Random(seed)
+    stats: list[float] = []
+    for _ in range(n_boot):
+        sample = [items[rng.randrange(n)] for _ in range(n)]
+        stats.append(statistic(sample))
+    stats.sort()
+    return _percentile(stats, alpha / 2 * 100), _percentile(stats, (1 - alpha / 2) * 100)
