@@ -28,6 +28,13 @@ def test_majority_vote_tie_keeps_first_seen() -> None:
     assert bl.majority_vote(["a", "b"]) == "a"
 
 
+def test_extract_final_answer_takes_last_line() -> None:
+    assert bl.extract_final_answer("lots of reasoning...\nand then\n3") == "3"
+    assert bl.extract_final_answer("  4  ") == "4"
+    assert bl.extract_final_answer("") == ""
+    assert bl.extract_final_answer("\n\n") == ""
+
+
 def test_budget_aware_prompt_states_budget_and_question() -> None:
     p = bl.budget_aware_prompt(_task(), 0.25)
     assert "$0.25" in p

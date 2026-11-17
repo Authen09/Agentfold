@@ -25,6 +25,18 @@ from agentfold.budget.gaia import GaiaTask, normalize_str
 from agentfold.llm.types import BudgetExceeded
 
 
+def extract_final_answer(text: str) -> str:
+    """Last non-empty line of a chatty completion.
+
+    A plain (non-agent) LLM call often reasons in prose and puts the answer on the
+    final line, even with the GAIA answer-format hint. The ReAct solver avoids this
+    because it returns ``final_answer(...)``, but the fixed-workflow and verifier calls
+    are direct completions, so we take the last line to match the quasi-exact scorer.
+    """
+    lines = [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
+    return lines[-1] if lines else ""
+
+
 def majority_vote(answers: list[str]) -> str:
     """Most common answer by GAIA normalization; ties keep the first-seen spelling."""
     answers = [a for a in answers if a and a.strip()]
@@ -91,7 +103,7 @@ def make_fixed_workflow_solver(
                            + GAIA_ANSWER_HINT}],
                 label="budget:fixed",
             )
-            return AnswerResult(resp.text.strip(), client.spent_usd)
+            return AnswerResult(extract_final_answer(resp.text), client.spent_usd)
         except BudgetExceeded:
             return AnswerResult("", client.spent_usd, error="budget_exceeded")
 
@@ -167,7 +179,7 @@ def make_verification_solver(
                            "Reply with the single best final answer only." + GAIA_ANSWER_HINT}],
                 label="budget:verify.check",
             )
-            return AnswerResult(resp.text.strip(), client.spent_usd)
+            return AnswerResult(extract_final_answer(resp.text), client.spent_usd)
         except BudgetExceeded:
             return AnswerResult(candidate, client.spent_usd, error="budget_exceeded")
 
