@@ -147,6 +147,34 @@ def _fail(message: str) -> int:
     return _USAGE_ERROR
 
 
+def _render_routing_headroom(sr: Any) -> str:
+    return "\n".join([
+        "",
+        "Routing headroom (CHEAP vs FULL on your dataset):",
+        f"  CHEAP matches FULL on {sr.headroom * 100:.0f}% of {sr.n} queries "
+        f"(genuinely need FULL: {sr.needs_full * 100:.0f}%)",
+        f"  Quality: CHEAP {sr.cheap_quality:.3f}  FULL {sr.full_quality:.3f}   "
+        f"FULL costs {sr.cost_ratio:.1f}x CHEAP",
+        "  => a per-query router can serve the easy majority cheap; run "
+        "`agentfold route` for the full cascade benchmark + quality gate.",
+    ])
+
+
+def _run_route_survey(args: argparse.Namespace, prices: dict[str, ModelPrice]) -> Any:
+    """Optional routing-headroom survey for the audit (CHEAP vs FULL on a dataset)."""
+    from agentfold.bench.metrics import load_dataset
+    from agentfold.bench.route_survey import run_survey
+    from agentfold.bench.tasksets import grade_example
+
+    dataset = load_dataset(args.route_dataset)
+    factory = _make_client_factory(args.provider, args.max_usd, prices)
+    return run_survey(
+        dataset, make_client=factory,
+        cheap_model=args.cheap_model, full_model=args.full_model,
+        example_grader=grade_example, prices=prices,
+    )
+
+
 def _cmd_analyze(args: argparse.Namespace) -> int:
     # Imported lazily so `--help` works without langgraph installed.
     from agentfold.analyze import analyze_graph
@@ -184,10 +212,26 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
                 "or the model has no entry in the price table"
             )
 
+    survey = None
+    if getattr(args, "route_dataset", None):
+        from agentfold.llm.types import BudgetExceeded
+        try:
+            survey = _run_route_survey(args, prices)
+        except (OSError, ValueError) as e:
+            return _fail(f"could not run --route-dataset survey: {e}")
+        except BudgetExceeded as e:
+            return _fail(f"budget exceeded during routing survey: {e}")
+
     if args.json:
-        print(json.dumps(_report_to_dict(report), indent=2))
+        out = _report_to_dict(report)
+        if survey is not None:
+            out["routing"] = survey.as_dict()
+        print(json.dumps(out, indent=2))
     else:
-        print(_render_text(report, args.spec, prices))
+        text = _render_text(report, args.spec, prices)
+        if survey is not None:
+            text += "\n" + _render_routing_headroom(survey)
+        print(text)
 
     # Exit code mirrors the verdict so the command is CI-usable.
     return {COMPILABLE: 0, PARTIAL: 0, NOT_COMPILABLE: 1}.get(report.verdict, 1)
@@ -386,6 +430,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON file with measured {model, separate, compiled} usage for cost",
     )
     a.add_argument("--prices", help="JSON file overriding the price table")
+    a.add_argument(
+        "--route-dataset",
+        help="JSONL of {question, answer, kind} — also audit routing headroom (CHEAP vs FULL)",
+    )
+    a.add_argument("--provider", choices=["fake", "anthropic"], default="fake",
+                   help="provider for the optional routing survey")
+    a.add_argument("--cheap-model", default="claude-haiku-5-5")
+    a.add_argument("--full-model", default="claude-sonnet-5-5")
+    a.add_argument("--max-usd", type=float, default=5.0, help="per-tier cap for the routing survey")
     a.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     a.set_defaults(func=_cmd_analyze)
 
