@@ -11,6 +11,7 @@ Both obey the same callable signature so a policy can take either (or a test stu
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -34,6 +35,13 @@ class Verdict:
     confident: bool
     reason: str
     cost_usd: float = 0.0  # tokens the verifier itself spent (0 for heuristic)
+    score: float | None = None  # 0-100 graded confidence (scored verifier only)
+
+
+_SCORE_SYSTEM = (
+    "You rate how confident you are that a proposed answer to a question is correct, "
+    "on a scale from 0 (certainly wrong) to 100 (certainly correct). Reply with ONLY an integer."
+)
 
 
 def make_heuristic_verifier(
@@ -75,4 +83,33 @@ def make_llm_verifier(
         text = resp.text.strip().lower()
         confident = text.startswith("yes")
         return Verdict(confident, f"llm:{text[:12]}", cost_usd=cost)
+    return verify
+
+
+def make_scored_verifier(
+    client: Any,
+    model: str,
+    *,
+    threshold: float = 50.0,
+    label: str = "route:score",
+    system: str = _SCORE_SYSTEM,
+) -> Verifier:
+    """Graded self-check: ask ``model`` for a 0-100 confidence, escalate below ``threshold``.
+
+    The ``score`` lets Phase 8 calibrate the escalation threshold against logged outcomes,
+    instead of the binary YES/NO verifier's fixed (over-eager) escalation.
+    """
+    def verify(query: str, answer: str) -> Verdict:
+        before = client.spent_usd
+        resp = client.call(
+            model=model, system=system,
+            messages=[{"role": "user", "content":
+                       f"Question: {query}\nProposed answer: {answer}\n"
+                       "Confidence (0-100) that the answer is correct:"}],
+            label=label,
+        )
+        cost = client.spent_usd - before
+        m = re.search(r"\d+(?:\.\d+)?", resp.text)
+        score = max(0.0, min(100.0, float(m.group()))) if m else 0.0
+        return Verdict(score >= threshold, f"score:{score:.0f}", cost_usd=cost, score=score)
     return verify
