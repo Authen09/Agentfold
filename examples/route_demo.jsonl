@@ -1,0 +1,4 @@
+{"id": "d1", "question": "What is 12 * 8?", "answer": "96", "kind": "numeric", "source": "demo", "choices": []}
+{"id": "d2", "question": "What is the capital of Japan?", "answer": "tokyo", "kind": "text", "source": "demo", "choices": []}
+{"id": "d3", "question": "A train travels 60 km in 45 minutes. What is its speed in km/h?", "answer": "80", "kind": "numeric", "source": "demo", "choices": []}
+{"id": "d4", "question": "Which planet is known as the Red Planet?", "answer": "mars", "kind": "text", "source": "demo", "choices": []}

@@ -302,6 +302,72 @@ def _render_bench(result, spec: str, model: str) -> str:
     return "\n".join(lines)
 
 
+def _render_route(rep: dict[str, Any], spec: str) -> str:
+    r = rep["route"]
+    lines = [
+        f"agentfold route: {spec}  (n={rep['n']} queries)",
+        "",
+        f"{'strategy':<16} {'quality':>8} {'cost $':>10} {'full-rate':>9}",
+    ]
+    for name in ("always_cheap", "naive_heuristic", "cascade", "always_full", "oracle"):
+        s = r[name]
+        lines.append(f"{name:<16} {s['quality']:>8.3f} {s['cost_usd']:>10.6f} "
+                     f"{s['full_rate']:>9.2f}")
+    g = rep["route_gate"]
+    lines += [
+        "",
+        "Two levers stacked:",
+        f"  Compile-saving (separate -> compiled, input cost): {rep['compile_saved_pct']:.1f}%",
+        f"  Route-saving   (always-FULL -> cascade):           {rep['route_saved_pct']:.1f}%",
+        f"  Stacked (illustrative):                            {rep['stacked_saved_pct']:.1f}%",
+        "",
+        f"Route quality gate (>= {g['frac']:.2f} x FULL quality, cheaper, beats naive): "
+        f"{'PASS' if g['passed'] else 'FAIL'}",
+    ]
+    return "\n".join(lines)
+
+
+def _cmd_route(args: argparse.Namespace) -> int:
+    from agentfold.bench.metrics import BUILTINS, load_dataset
+    from agentfold.importers.langgraph import import_graph, load_graph
+    from agentfold.llm.types import BudgetExceeded
+    from agentfold.route.run import route_report
+
+    try:
+        prices = _load_prices(args.prices)
+    except (OSError, json.JSONDecodeError, TypeError) as e:
+        return _fail(f"could not load --prices table: {e}")
+    try:
+        workflow = import_graph(load_graph(args.spec))
+    except (ModuleNotFoundError, ImportError, AttributeError, ValueError, TypeError) as e:
+        return _fail(f"could not load graph {args.spec!r}: {e}")
+    try:
+        examples = load_dataset(args.dataset)
+    except (OSError, ValueError) as e:
+        return _fail(f"could not load --dataset: {e}")
+    missing = [i for i, ex in enumerate(examples) if "question" not in ex]
+    if missing:
+        return _fail(f"examples at {missing[:5]} have no 'question' key "
+                     '(each needs {"question", "answer", "kind"})')
+
+    factory = _make_client_factory(args.provider, args.max_usd, prices)
+    metric = BUILTINS[args.metric](args.reference_key)
+    try:
+        rep = route_report(
+            workflow, examples, make_client=factory,
+            cheap_model=args.cheap_model, full_model=args.full_model,
+            compile_model=args.compile_model or args.full_model,
+            metric=metric, default_model=args.compile_model or args.full_model, prices=prices,
+        )
+    except BudgetExceeded as e:
+        return _fail(f"budget exceeded during route: {e}")
+    except (ValueError, KeyError) as e:
+        return _fail(f"route failed: {e}")
+
+    print(json.dumps(rep, indent=2) if args.json else _render_route(rep, args.spec))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     from agentfold import __version__
 
@@ -337,6 +403,21 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--prices", help="JSON file overriding the price table")
     b.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     b.set_defaults(func=_cmd_bench)
+
+    r = sub.add_parser("route", help="report compile-saving AND route-saving on a QA set")
+    r.add_argument("spec", help="graph to compile-bench, as 'module.path:attr'")
+    r.add_argument("--dataset", required=True,
+                   help="JSONL of {question, answer, kind} (kind: mc|numeric|text)")
+    r.add_argument("--provider", choices=["fake", "anthropic"], default="fake")
+    r.add_argument("--cheap-model", default="claude-haiku-5-5")
+    r.add_argument("--full-model", default="claude-sonnet-5-5")
+    r.add_argument("--compile-model", default="", help="model for the compile bench (else full)")
+    r.add_argument("--metric", choices=["exact", "contains", "none"], default="none")
+    r.add_argument("--reference-key", default="reference")
+    r.add_argument("--max-usd", type=float, default=5.0, help="per-role spend cap")
+    r.add_argument("--prices", help="JSON file overriding the price table")
+    r.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    r.set_defaults(func=_cmd_route)
     return parser
 
 

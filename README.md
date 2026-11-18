@@ -71,12 +71,32 @@ agentfold analyze examples.graphs.plan_execute:graph
 # Exits non-zero if the regression gate fails (compiling dropped quality).
 agentfold bench examples.graphs.linear:graph --dataset golden.jsonl \
     --metric exact --max-quality-drop 0.05
+
+# Both levers at once: compile-saving AND route-saving on one QA set
+# (JSONL of {"question", "answer", "kind"} where kind is mc|numeric|text).
+agentfold route examples.graphs.linear:graph --dataset qa.jsonl \
+    --cheap-model claude-haiku-5-5 --full-model claude-sonnet-5-5 --provider anthropic
 ```
 
 `analyze` prints `compilable` / `partial` / `not_compilable` with the implicated
 nodes (the ones that would fall back), and a configurable price table. `bench`
 reports quality, tokens, USD, and latency for both modes plus the input-cost
 saving, and enforces a regression gate. Both emit `--json`.
+
+## Two ways to cut the bill: compile + route
+
+Two independent levers stack:
+
+- **Compile** — fold a multi-node workflow into one cached conversation; stop re-paying
+  for repeated context (the input-cost saving `bench` measures).
+- **Route** — per query, run a CHEAP model and escalate to the FULL model only when a
+  verifier is unsure; stop burning the big model on the easy 70–80%.
+
+`agentfold route` reports both on one dataset. On a 119-item mixed reasoning set the
+cascade router held **full-model quality at 26.9% lower cost** and beat a naive
+length heuristic (`docs/route_results.md`); it clears a quality gate (≥97% of FULL
+quality, cheaper than FULL, beats naive) and is honest about where it stops (the
+verifier over-escalates, leaving most of the oracle's ceiling on the table).
 
 ## Worked examples
 
