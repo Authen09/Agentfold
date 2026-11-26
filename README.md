@@ -1,42 +1,101 @@
 # agentfold
 
-Compile a [LangGraph](https://github.com/langchain-ai/langgraph) multi-agent
-workflow into a **single cached conversation** — when it is provably safe — so a
-provider's prompt cache is reused across steps instead of re-sending overlapping
-context to separate agent calls. The free hook is `analyze`: run it on your graph
-and see whether it can be compiled and what it would cost.
+**Cut your LLM/agent bill two ways — and measure both.** `agentfold` is
+cost-cutting middleware for AI agents, built on one principle: *remove compute you
+don't need, and prove it's safe before doing it.*
 
-> **Status: pre-alpha (engine complete, phases 2–5).** Savings are real but
-> **workflow-dependent** — compiling helps some workflows and *hurts* others.
-> `agentfold` measures both and compiles only where it's safe. Numbers below are
-> measured, not promised. See `PROJECT.md` for the full plan.
+Two independent levers, which stack:
 
-## Idea in one line
+- **Route** — per call, run a **cheap** model and escalate to the **full** model
+  only when a verifier is unsure. Delivered as a **gateway** (an OpenAI-compatible
+  proxy): point any harness's `base_url` at it and get routing for free, on any
+  model, across providers. *Measured ~27% cheaper at full-model quality.*
+- **Compile** — fold a multi-node LangGraph workflow into **one cached
+  conversation** so the provider's prompt cache is reused across steps. Delivered
+  as a **library + CLI** (`analyze` / `bench`). *Measured ~30% input-cost saving on
+  foldable graphs — but only safe on some, so it's selective.*
+
+> **Status.** Engine + routing gateway are complete and (mostly) live-proven on
+> real providers; 390+ tests, offline by default. **No production users yet** —
+> all numbers below are *measured on benchmarks*, not promised on your traffic.
+> New here? Read **[`docs/OVERVIEW.md`](docs/OVERVIEW.md)** — the one-page product map.
+
+---
+
+## The gateway (route, universal) — the fastest way to try it
+
+Any OpenAI-compatible client works unchanged except two lines:
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://your-gateway:8000/v1", api_key="<a gateway key>")
+client.chat.completions.create(model="agentfold-auto", messages=[...])
+```
+
+That's the whole integration — no importer, no SDK swap. Works with LangChain,
+LlamaIndex, CrewAI, n8n, Langflow, raw code… anything that lets you set a base URL.
+
+**Trust before you flip it on.** Run a key in **shadow mode**: the gateway always
+returns the full model (zero quality risk) while measuring, on *your* traffic,
+what routing *would* have saved **and** how often the cheap answer agrees with the
+full one. When you're convinced, flip to **active** — optionally with a
+**quality floor** that auto-tightens routing if live agreement drops.
+
+```bash
+# run it (see docs/gateway_deploy.md for Docker, config, TLS, scaling)
+AGENTFOLD_MAX_USD=100 python -m agentfold.gateway mygateway.json --host 0.0.0.0
+
+# read the savings + measured quality off the event log
+python -m agentfold.gateway.dashboard events.jsonl --by-key
+```
+
+Capabilities: streaming, tool / multi-turn tool calls, cross-provider routing
+(e.g. Haiku → GPT-4o), per-key budgets + rate limits, hashed keys, a savings
+dashboard. Full guide: **[`docs/gateway_deploy.md`](docs/gateway_deploy.md)**.
+
+On a 119-item mixed reasoning set the cascade held **full-model quality at 26.9%
+lower cost** and beats a naive length heuristic (`docs/route_results.md`); it is
+honest about where it stops (the verifier over-escalates, leaving most of the
+oracle's ceiling on the table).
+
+---
+
+## The library (compile, graph-specific)
 
 Many multi-agent workflows are, under the right conditions, equivalent to one LLM
-conversation that plays each agent's role in turn. Collapsing them lets the
-provider cache the shared prefix. This is the Section 3.2 "single-LLM simulator"
-from *Rethinking the Value of Multi-Agent Workflow: A Strong Single Agent
-Baseline* (ICLR 2026 submission) — not the paper's OneFlow workflow *designer*.
+conversation that plays each agent's role in turn — so the provider can cache the
+shared prefix. This is the Section 3.2 "single-LLM simulator" from *Rethinking the
+Value of Multi-Agent Workflow: A Strong Single Agent Baseline* (ICLR 2026
+submission) — not the paper's OneFlow workflow *designer*.
 
-Compilation is faithful only when (Proposition 1):
+Compilation is faithful only when (**Proposition 1**): tools are deterministic;
+routing depends only on visible history + tool outputs; decoding is deterministic;
+and every agent uses the **same** base model. `agentfold` detects these and
+refuses — or falls back per node — when they don't hold.
 
-1. tools are deterministic given their inputs,
-2. routing depends only on visible history + tool outputs,
-3. decoding is deterministic or shares randomness, and
-4. every agent uses the **same** base model.
+```bash
+pip install -e ".[dev]"
 
-`agentfold` detects these conditions and refuses — or falls back per node — when
-they don't hold.
+# Will this graph compile? Reasons mapped to Proposition 1 + a cost estimate.
+agentfold analyze examples.graphs.plan_execute:graph
 
-## Measured results (Phase 1)
+# Measure separate vs compiled on your golden set; non-zero exit if quality drops.
+agentfold bench examples.graphs.linear:graph --dataset golden.jsonl \
+    --metric exact --max-quality-drop 0.05
 
-Ten workflow patterns, each run **separate** (naive multi-agent) vs **compiled**
-(one cached conversation) on Haiku 5.5, quality judged on identical captured
-outputs by an independent Sonnet 5.5 judge over 30 examples each. Full method and
-caveats in [`docs/phase1_final_verdict.md`](docs/phase1_final_verdict.md).
+# Both levers at once on one QA set.
+agentfold route examples.graphs.linear:graph --dataset qa.jsonl \
+    --cheap-model claude-haiku-5-5 --full-model claude-sonnet-5-5 --provider anthropic
+```
 
-| Workflow | Input-cost saved | Compiled no-loss (Sonnet judge) | Verdict |
+### Measured results (compile, Phase 1)
+
+Ten workflow patterns, run **separate** vs **compiled** on Haiku 5.5, quality
+judged on identical captured outputs by an independent Sonnet 5.5 judge over 30
+examples each. Method + caveats in
+[`docs/phase1_final_verdict.md`](docs/phase1_final_verdict.md).
+
+| Workflow | Input-cost saved | Compiled no-loss (judge) | Verdict |
 |---|---|---|---|
 | research_report | **+45%** | 83% | ✅ compile helps |
 | self_correct_extraction | +15% | 70% | ✅ compile helps |
@@ -47,105 +106,41 @@ caveats in [`docs/phase1_final_verdict.md`](docs/phase1_final_verdict.md).
 | code_review_fix | +34% | 13% | ❌ compile hurts |
 | plan_execute | +47% | 7% | ❌ compile hurts |
 | collaboration | +35% | 7% | ❌ compile hurts |
-| router_solver | **−3%** | 0% | ❌ hurts (and no cost win) |
+| router_solver | **−3%** | 0% | ❌ hurts (no cost win) |
 
-**Takeaway.** Compiling cut input-token cost in 9 of 10 workflows (~30% on
-average), but applying it *unconditionally* degrades quality on most of them. The
-right product is **selective compilation**: compile a workflow (or its safe
-regions) only when equivalence is expected to hold, and fall back otherwise —
+**Takeaway.** Compiling cut input-token cost in 9 of 10 workflows (~30% avg), but
+applying it *unconditionally* degrades quality on most. The right product is
+**selective compilation**: compile only where equivalence is expected to hold —
 which is what `analyze` decides and `bench` verifies.
 
-## Install
+Worked examples: `python -m examples.run_examples` (see `examples/README.md`).
 
-```bash
-pip install -e ".[dev]"          # from a clone; adds dev tools + the LangGraph extra
-```
+---
 
-## CLI
-
-```bash
-# Will this graph compile? Reasons mapped to Proposition 1, plus a cost section.
-agentfold analyze examples.graphs.plan_execute:graph
-
-# Measure separate vs compiled on your golden set (JSONL of {"input": ...}).
-# Exits non-zero if the regression gate fails (compiling dropped quality).
-agentfold bench examples.graphs.linear:graph --dataset golden.jsonl \
-    --metric exact --max-quality-drop 0.05
-
-# Both levers at once: compile-saving AND route-saving on one QA set
-# (JSONL of {"question", "answer", "kind"} where kind is mc|numeric|text).
-agentfold route examples.graphs.linear:graph --dataset qa.jsonl \
-    --cheap-model claude-haiku-5-5 --full-model claude-sonnet-5-5 --provider anthropic
-```
-
-`analyze` prints `compilable` / `partial` / `not_compilable` with the implicated
-nodes (the ones that would fall back), and a configurable price table. `bench`
-reports quality, tokens, USD, and latency for both modes plus the input-cost
-saving, and enforces a regression gate. Both emit `--json`.
-
-## Two ways to cut the bill: compile + route
-
-Two independent levers stack:
-
-- **Compile** — fold a multi-node workflow into one cached conversation; stop re-paying
-  for repeated context (the input-cost saving `bench` measures).
-- **Route** — per query, run a CHEAP model and escalate to the FULL model only when a
-  verifier is unsure; stop burning the big model on the easy 70–80%.
-
-`agentfold route` reports both on one dataset. On a 119-item mixed reasoning set the
-cascade router held **full-model quality at 26.9% lower cost** and beat a naive
-length heuristic (`docs/route_results.md`); it clears a quality gate (≥97% of FULL
-quality, cheaper than FULL, beats naive) and is honest about where it stops (the
-verifier over-escalates, leaving most of the oracle's ceiling on the table).
-
-## Worked examples
-
-Ten sample graphs spanning every verdict, with a one-command driver:
-
-```bash
-python -m examples.run_examples
-```
-
-See [`examples/README.md`](examples/README.md) for the full list.
-
-## How it works
+## How it fits together
 
 ```
-LangGraph graph ──importers.langgraph──▶ IR (Workflow) ──analyze──▶ verdict + fallbacks
-                                               │
-                                            compile
-                                               ▼
-                                      SingleAgentRunner  ──bench──▶ separate vs compiled
+                    ┌─ gateway/  (OpenAI-compatible proxy) ──▶ ROUTE: cheap→verify→escalate
+harness / caller ──▶┤                                         + shadow measurement + quality floor
+                    └─ importers → ir.py → analyze → compile → runtime ──▶ COMPILE: fold to one
+                                                     + bench                cached conversation
+                              every LLM call ──▶ llm/client (budgeted + logged)
 ```
 
-- **IR + importer** (`agentfold/ir.py`, `importers/langgraph.py`): reads the real
-  graph; refuses what it can't represent (fan-out/fan-in, subgraphs, conditional
-  entry, typed `Command`) with a clear message rather than guessing.
-- **Analyzer** (`agentfold/analyze.py`): maps the graph to Proposition 1 and
-  reports every blocker/risk, not just the first.
-- **Compiler + runtime** (`agentfold/compile.py`, `runtime.py`): one append-only,
-  cache-friendly transcript; original routers applied to the visible state;
-  uncompilable nodes run as separate calls merged back in.
-- **Eval harness** (`agentfold/bench/`): separate vs compiled over a golden set,
-  with a regression gate.
-
-## Limitations (honest)
-
-- The compiled runtime reproduces a graph's routing only when routing reads the
-  **visible history / input**, not private state the original node *functions*
-  computed — exactly Proposition 1(ii). The analyzer flags these; the runtime
-  falls back on them.
-- Node `system_prompt`s are read from `add_node(metadata=...)`; a model id bound
-  inside node code is recovered best-effort, but prompts bound in code are not.
-- v0.1 non-goals: parallel branches, multi-model workflows, human-in-the-loop,
-  CrewAI (all detected and refused).
+- **Route** (`agentfold/route/`, `agentfold/gateway/`): the cascade + the proxy.
+- **Compile** (`agentfold/{ir,analyze,compile,runtime}.py`, `importers/`): the
+  library; refuses what it can't represent rather than guessing.
+- **Shared** (`agentfold/llm/`): one budgeted, logged client; providers for
+  Anthropic and OpenAI; a configurable price table.
+- **`agentfold/budget/`**: a *documented null result* — a budget-aware orchestrator
+  spike that honestly did **not** beat a one-line baseline (`docs/budget_phase1.md`).
+  Kept for integrity, not shipped.
 
 ## Cost safety
 
 Every LLM call goes through `agentfold.llm.client`, which logs
-input/cached/output tokens and USD to `runs/*.jsonl` and enforces
-`AGENTFOLD_MAX_USD` (default 5.00). API keys are read from environment variables
-only — never committed.
+input/cached/output tokens and USD and enforces `AGENTFOLD_MAX_USD` (default 5.00).
+API keys are read from environment variables only — never committed.
 
 ## Development
 
