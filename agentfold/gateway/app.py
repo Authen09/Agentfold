@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,6 +31,7 @@ from agentfold.gateway.agreement import (
 )
 from agentfold.gateway.budget_store import BudgetStore, InMemoryBudgetStore
 from agentfold.gateway.config import GatewayConfig, RouteConfig
+from agentfold.gateway.controller import QualityController
 from agentfold.gateway.route_call import BudgetRejected, route_call
 from agentfold.gateway.stream import sse_stream
 from agentfold.gateway.translate import (
@@ -104,8 +106,11 @@ def event_row(key: str, route: str, verifier: str, result: Any) -> dict[str, Any
         "mode": result.mode,
         "tier": result.tier,
         "escalated": result.escalated,
+        "reason": result.reason,
         "cost_usd": round(result.cost_usd, 8),
     }
+    if result.monitored_agree is not None:
+        row["monitored_agree"] = result.monitored_agree
     if result.mode == "shadow" and result.would_be_saving_usd is not None:
         row["would_be_tier"] = result.would_be_tier
         row["would_be_cost_usd"] = round(result.would_be_cost_usd or 0.0, 8)
@@ -138,6 +143,13 @@ def create_app(
     """
     app = FastAPI(title="agentfold gateway", version="0")
     store: BudgetStore = budget_store or InMemoryBudgetStore()
+    rng = random.Random()
+    # Per-key quality controllers for active keys that set an agreement floor.
+    controllers: dict[str, QualityController] = {
+        k: QualityController(kc.min_agreement)
+        for k, kc in config.keys.items()
+        if kc.mode == "active" and kc.min_agreement is not None
+    }
     events_path = Path(events_log) if events_log is not None else None
     if events_path is not None:
         events_path.parent.mkdir(parents=True, exist_ok=True)
@@ -191,10 +203,23 @@ def create_app(
         tools = extract_tools(body)
         tool_choice = extract_tool_choice(body)
         include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
-        force_full = stream and keycfg.stream_passthrough
         verifier = _build_verifier(route, client)
-        # Agreement (quality) is only measurable in shadow, where both tiers run.
-        agreement = _build_agreement(route, client) if keycfg.mode == "shadow" else None
+        # Quality floor (Phase B): monitor a sample of active traffic + auto-tighten.
+        controller = controllers.get(key)
+        monitor = controller is not None and rng.random() < keycfg.monitor_sample
+        force_full = False
+        force_reason = "stream-passthrough"
+        if stream and keycfg.stream_passthrough:
+            force_full = True
+        elif controller is not None and not monitor and controller.should_force_full():
+            force_full, force_reason = True, "quality-floor"
+        # Agreement is measurable whenever both tiers run: shadow mode, or an active
+        # request we're monitoring.
+        agreement = (
+            _build_agreement(route, client)
+            if keycfg.mode == "shadow" or monitor
+            else None
+        )
         exhausted = store.exhausted(key, keycfg.monthly_cap_usd)
         suffix = key[-4:]
         try:
@@ -216,8 +241,10 @@ def create_app(
                 tools=tools,
                 tool_choice=tool_choice,
                 force_full=force_full,
+                force_reason=force_reason,
                 cache=route.cache,
                 agreement=agreement,
+                monitor=monitor,
                 on_event=_event_logger(suffix),
             )
         except BudgetRejected as exc:
@@ -247,6 +274,9 @@ def create_app(
             return _error("upstream provider error", 502, "upstream_error")
 
         store.add(key, result.cost_usd)
+        # Feed the quality controller so it can tighten/relax routing over time.
+        if controller is not None and result.monitored_agree is not None:
+            controller.observe(result.monitored_agree)
         _write_event(key, keycfg.route, route.verifier, result)
         headers = {
             "x-agentfold-tier": result.tier,

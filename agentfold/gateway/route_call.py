@@ -53,6 +53,9 @@ class RouteCallResult:
     would_be_saving_usd: float | None = None  # full_cost - would_be_cost (vs always-full)
     # Shadow quality signal: did the cheap answer agree with full? (None = not judged)
     would_be_agree: bool | None = None
+    # Active-mode monitor signal: on a sampled active request, did cheap agree with
+    # full? (None = not a monitored request). Feeds the quality controller.
+    monitored_agree: bool | None = None
 
 
 def _last_user(messages: list[Message]) -> str:
@@ -105,8 +108,10 @@ def route_call(
     tools: list[dict[str, Any]] | None = None,
     tool_choice: Any = None,
     force_full: bool = False,
+    force_reason: str = "stream-passthrough",
     cache: bool = False,
     agreement: Any = None,
+    monitor: bool = False,
     on_event: EventHook | None = None,
 ) -> RouteCallResult:
     q = question if question is not None else _last_user(messages)
@@ -145,9 +150,11 @@ def route_call(
     if has_tools:
         return _passthrough("tools-passthrough", tools, tool_choice)
 
-    # 3. Stream passthrough (per-key): skip routing to keep first-token latency low.
+    # 3. Forced full (per-key stream passthrough, or the quality floor tightening):
+    #    skip routing and serve full. (Monitored requests are NOT force_full — they
+    #    run the real cascade so cheap-vs-full agreement can be measured.)
     if force_full:
-        return _passthrough("stream-passthrough", None)
+        return _passthrough(force_reason, None)
 
     # 4. Budget exhausted (fail_open): serve at full without routing.
     if budget_exhausted:
@@ -205,17 +212,36 @@ def route_call(
         )
 
     # 5b. Active mode: accept cheap if confident, else escalate to full.
-    if confident:
+    #     On a MONITORED request we run full even when cheap is accepted, so we can
+    #     judge cheap-vs-full agreement and feed the quality controller.
+    if confident and not monitor:
         emit("accepted", {"tier": "cheap", "reason": vreason})
         return RouteCallResult(
             response=cheap_resp, tier="cheap", escalated=False, mode="active",
             reason=f"accepted:{vreason}", cost_usd=cheap_cost + verify_cost,
         )
+
     full_resp, full_cost = _call(client, full_model, system, messages, "gateway:full", cache=cache)
+    monitored_agree: bool | None = None
+    judge_cost = 0.0
+    if monitor and agreement is not None:
+        verdict = agreement(q, cheap_resp.text, full_resp.text)
+        monitored_agree = bool(verdict.agree)
+        judge_cost = float(getattr(verdict, "cost_usd", 0.0) or 0.0)
+    cost = cheap_cost + verify_cost + full_cost + judge_cost
+
+    if confident:
+        # Monitored sample where cheap was trusted: SERVE cheap (active behavior),
+        # but we measured agreement and paid for the full counterfactual.
+        emit("accepted", {"tier": "cheap", "reason": vreason, "monitored": True})
+        return RouteCallResult(
+            response=cheap_resp, tier="cheap", escalated=False, mode="active",
+            reason=f"monitored:{vreason}", cost_usd=cost, monitored_agree=monitored_agree,
+        )
     # A verifier *error* that forced the escalation is a fail-open, not a normal
     # low-confidence escalation — surfaced distinctly so operators can see it.
     emit("fail_open" if errored else "escalated", {"reason": vreason, "tier": "full"})
     return RouteCallResult(
         response=full_resp, tier="full", escalated=True, mode="active",
-        reason=f"escalated:{vreason}", cost_usd=cheap_cost + verify_cost + full_cost,
+        reason=f"escalated:{vreason}", cost_usd=cost, monitored_agree=monitored_agree,
     )

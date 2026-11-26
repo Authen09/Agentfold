@@ -107,6 +107,32 @@ def test_agreement_mode_parsed_and_validated() -> None:
         )
 
 
+def test_quality_floor_config_parsed_and_validated() -> None:
+    cfg = GatewayConfig.from_dict(
+        {
+            "routes": {"r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5"}},
+            "keys": {"k": {"route": "r", "min_agreement": 0.9, "monitor_sample": 0.2}},
+        }
+    )
+    assert cfg.keys["k"].min_agreement == 0.9
+    assert cfg.keys["k"].monitor_sample == 0.2
+    # default monitor_sample when unset
+    cfg2 = GatewayConfig.from_dict(
+        {
+            "routes": {"r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5"}},
+            "keys": {"k": {"route": "r", "min_agreement": 0.8}},
+        }
+    )
+    assert cfg2.keys["k"].monitor_sample == 0.1
+    with pytest.raises(ValueError, match="min_agreement"):
+        GatewayConfig.from_dict(
+            {
+                "routes": {"r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5"}},
+                "keys": {"k": {"route": "r", "min_agreement": 1.5}},
+            }
+        )
+
+
 def test_unknown_route_on_key_is_rejected() -> None:
     with pytest.raises(ValueError, match="unknown route"):
         GatewayConfig.from_dict(

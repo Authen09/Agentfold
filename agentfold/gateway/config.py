@@ -70,6 +70,11 @@ class KeyConfig:
     monthly_cap_usd: float | None = None
     on_cap: str = "fail_open"  # "fail_open" | "reject"
     stream_passthrough: bool = False  # streamed calls skip routing -> straight to full
+    # Active-mode quality floor (Phase B): minimum cheap-vs-full agreement to hold.
+    # When set, the gateway monitors a sample of active traffic and auto-tightens
+    # routing (more full) if agreement drops below it. None = no floor.
+    min_agreement: float | None = None
+    monitor_sample: float = 0.1  # fraction of active requests sampled to measure agreement
 
 
 @dataclass
@@ -148,6 +153,9 @@ class GatewayConfig:
                 raise ValueError(
                     f"key {key!r}: on_cap must be 'fail_open' or 'reject', got {on_cap!r}"
                 )
+            min_agreement = k.get("min_agreement")
+            if min_agreement is not None and not 0.0 <= float(min_agreement) <= 1.0:
+                raise ValueError(f"key {key!r}: min_agreement must be in [0, 1]")
             keys[key] = KeyConfig(
                 key=key,
                 route=route,
@@ -155,6 +163,8 @@ class GatewayConfig:
                 monthly_cap_usd=k.get("monthly_cap_usd"),
                 on_cap=on_cap,
                 stream_passthrough=bool(k.get("stream_passthrough", False)),
+                min_agreement=float(min_agreement) if min_agreement is not None else None,
+                monitor_sample=float(k.get("monitor_sample", 0.1)),
             )
 
         return cls(routes=routes, keys=keys, prices=prices)

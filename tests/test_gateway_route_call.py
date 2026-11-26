@@ -214,6 +214,33 @@ def test_shadow_measures_agreement(tmp_path) -> None:
     assert res2.would_be_agree is False
 
 
+def test_active_monitor_serves_cheap_but_measures_agreement(tmp_path) -> None:
+    from agentfold.gateway.agreement import AgreementVerdict
+
+    client = _client(tmp_path)
+    res = route_call(
+        client, system=None, messages=MSGS, has_tools=False, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=_confident, monitor=True,
+        agreement=lambda q, c, f: AgreementVerdict(False, "stub"),
+    )
+    # Monitored: cheap is still served (active behavior), but full ran and agreement
+    # was measured to feed the controller.
+    assert res.tier == "cheap" and res.escalated is False
+    assert res.monitored_agree is False
+    assert client.n_calls == 2  # cheap + full (full run only for monitoring)
+
+
+def test_force_full_quality_floor_reason(tmp_path) -> None:
+    client = _client(tmp_path)
+    res = route_call(
+        client, system=None, messages=MSGS, has_tools=False, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=_confident,
+        force_full=True, force_reason="quality-floor",
+    )
+    assert res.tier == "full" and res.reason == "quality-floor"
+    assert client.n_calls == 1  # straight to full, cheap skipped
+
+
 def test_shadow_without_agreement_leaves_agree_none(tmp_path) -> None:
     res = route_call(
         _client(tmp_path), system=None, messages=MSGS, has_tools=False, mode="shadow",

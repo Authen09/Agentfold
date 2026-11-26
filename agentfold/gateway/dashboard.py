@@ -47,6 +47,10 @@ class DashboardSummary:
     agreement_judged: int = 0  # shadow rows that were judged
     agreement_count: int = 0  # of those, how many agreed
     agreement_rate: float = 0.0  # agree / judged (0 if none judged)
+    # Active-mode quality floor (Phase B): live monitored agreement + tighten count.
+    active_monitored: int = 0  # active requests sampled for agreement
+    active_agreement_rate: float = 0.0  # agree / monitored (live quality in active)
+    floor_forced: int = 0  # requests sent to full by the quality-floor controller
 
     def as_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -75,6 +79,7 @@ def summarize(rows: list[dict[str, Any]]) -> DashboardSummary:
     s_full = s_would = s_saving = 0.0
     shadow_verifiers: dict[str, int] = {}
     agree_judged = agree_count = 0
+    act_mon = act_agree = floor_forced = 0
     for r in rows:
         mode = r.get("mode")
         tier = r.get("tier")
@@ -83,10 +88,16 @@ def summarize(rows: list[dict[str, Any]]) -> DashboardSummary:
             cheap += 1
         elif tier == "full":
             full += 1
+        if r.get("reason") == "quality-floor":
+            floor_forced += 1
         if mode == "active":
             n_active += 1
             if tier == "full":
                 active_full += 1
+            if r.get("monitored_agree") is not None:
+                act_mon += 1
+                if r["monitored_agree"]:
+                    act_agree += 1
         elif mode == "shadow":
             n_shadow += 1
             would = float(r.get("would_be_cost_usd", 0.0) or 0.0)
@@ -123,6 +134,9 @@ def summarize(rows: list[dict[str, Any]]) -> DashboardSummary:
         agreement_judged=agree_judged,
         agreement_count=agree_count,
         agreement_rate=(agree_count / agree_judged) if agree_judged else 0.0,
+        active_monitored=act_mon,
+        active_agreement_rate=(act_agree / act_mon) if act_mon else 0.0,
+        floor_forced=floor_forced,
     )
 
 
@@ -135,6 +149,15 @@ def format_text(s: DashboardSummary) -> str:
     ]
     if s.n_active:
         out.append(f"active escalation: {s.active_escalation_rate * 100:.1f}% served by full")
+        if s.active_monitored:
+            out.append(
+                f"active quality:    {s.active_agreement_rate * 100:.1f}% live agreement "
+                f"(monitored {s.active_monitored})"
+            )
+        if s.floor_forced:
+            out.append(
+                f"quality-floor:     forced full on {s.floor_forced} request(s) to hold quality"
+            )
     if s.n_shadow:
         verifiers = ", ".join(f"{k}×{v}" for k, v in sorted(s.shadow_verifiers.items()))
         out += [

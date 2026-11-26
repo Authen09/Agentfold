@@ -76,6 +76,23 @@ def test_agreement_rate_and_headline() -> None:
     assert "agreement" in format_html(s).lower()
 
 
+def test_active_monitoring_and_floor_in_dashboard() -> None:
+    rows = [
+        {"mode": "active", "tier": "cheap", "cost_usd": 0.001, "verifier": "binary",
+         "monitored_agree": True},
+        {"mode": "active", "tier": "cheap", "cost_usd": 0.001, "verifier": "binary",
+         "monitored_agree": False},
+        {"mode": "active", "tier": "full", "cost_usd": 0.01, "verifier": "binary",
+         "reason": "quality-floor"},
+    ]
+    s = summarize(rows)
+    assert s.active_monitored == 2
+    assert abs(s.active_agreement_rate - 0.5) < 1e-9
+    assert s.floor_forced == 1
+    text = format_text(s)
+    assert "live agreement" in text and "quality-floor" in text
+
+
 def test_agreement_absent_reports_not_measured() -> None:
     rows = [
         {"mode": "shadow", "tier": "full", "cost_usd": 0.01, "verifier": "binary",

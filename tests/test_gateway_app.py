@@ -141,6 +141,44 @@ def test_events_log_written_with_routing_outcome(tmp_path) -> None:
     assert "would_be_agree" in shadow  # heuristic agreement judged in shadow by default
 
 
+def test_active_quality_floor_monitors_agreement(tmp_path) -> None:
+    import json
+
+    cfg = GatewayConfig.from_dict(
+        {
+            "routes": {
+                "agentfold-auto": {
+                    "cheap": "claude-haiku-5-5",
+                    "full": "claude-sonnet-5-5",
+                    "verifier": "heuristic",
+                    "agreement": "heuristic",
+                }
+            },
+            "keys": {
+                "sk-floor": {
+                    "mode": "active",
+                    "route": "agentfold-auto",
+                    "min_agreement": 0.9,
+                    "monitor_sample": 1.0,  # monitor every request
+                }
+            },
+        }
+    )
+    events = tmp_path / "e.jsonl"
+    budgeted = BudgetedClient(FakeLLM(), log_path=tmp_path / "g.jsonl", max_usd=100.0)
+    tc = TestClient(create_app(cfg, budgeted, events_log=events))
+    for _ in range(3):
+        r = tc.post(
+            "/v1/chat/completions", headers={"Authorization": "Bearer sk-floor"}, json=_body()
+        )
+        assert r.status_code == 200
+    rows = [json.loads(line) for line in events.read_text().splitlines() if line.strip()]
+    # Every active request was sampled -> each carries a live agreement observation.
+    assert len(rows) == 3
+    assert all(r["mode"] == "active" for r in rows)
+    assert all("monitored_agree" in r for r in rows)
+
+
 def test_malformed_messages_is_400_not_500(tmp_path) -> None:
     r = _client(tmp_path).post(
         "/v1/chat/completions",
