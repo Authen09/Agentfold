@@ -179,6 +179,30 @@ def test_monitor_sample_range_validated() -> None:
         )
 
 
+def test_agreement_model_defaults_and_validates() -> None:
+    cfg = GatewayConfig.from_dict(
+        {
+            "routes": {
+                "r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5",
+                      "agreement": "llm", "agreement_model": "claude-sonnet-5-5"}
+            },
+            "keys": {"k": {"route": "r"}},
+        }
+    )
+    assert cfg.routes["r"].agreement_model == "claude-sonnet-5-5"
+    # must be one of the route's own models
+    with pytest.raises(ValueError, match="agreement_model"):
+        GatewayConfig.from_dict(
+            {
+                "routes": {
+                    "r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5",
+                          "agreement_model": "gpt-4o"}
+                },
+                "keys": {"k": {"route": "r"}},
+            }
+        )
+
+
 def test_unknown_route_on_key_is_rejected() -> None:
     with pytest.raises(ValueError, match="unknown route"):
         GatewayConfig.from_dict(

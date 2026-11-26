@@ -82,7 +82,8 @@ def _build_agreement(route: RouteConfig, client: Any) -> Agreement | None:
     if mode == "heuristic":
         return make_heuristic_agreement()
     if mode == "llm":
-        return make_llm_agreement(client, route.cheap_model, label="gateway:agree")
+        judge_model = route.agreement_model or route.cheap_model
+        return make_llm_agreement(client, judge_model, label="gateway:agree")
     raise ValueError(f"unknown agreement mode {mode!r}")  # pragma: no cover - config validates
 
 

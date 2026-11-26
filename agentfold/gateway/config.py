@@ -58,6 +58,10 @@ class RouteConfig:
     # Shadow-mode quality measurement: judge cheap-vs-full agreement. "heuristic"
     # (free, conservative) by default; "llm" (metered, accurate); "off".
     agreement: str = "heuristic"
+    # Model for the "llm" agreement judge. Defaults to the cheap model; set it to
+    # the full model for a stronger (more trustworthy) quality signal at higher
+    # cost. Must be one of this route's own models (so it's mapped + priced).
+    agreement_model: str | None = None
 
 
 @dataclass
@@ -117,6 +121,14 @@ class GatewayConfig:
                 )
             cheap_provider, cheap_model = _split_provider(r["cheap"])
             full_provider, full_model = _split_provider(r["full"])
+            agreement_model = None
+            if r.get("agreement_model"):
+                _, agreement_model = _split_provider(r["agreement_model"])
+                if agreement_model not in (cheap_model, full_model):
+                    raise ValueError(
+                        f"route {name!r}: agreement_model {agreement_model!r} must be this "
+                        f"route's cheap or full model ({cheap_model!r} / {full_model!r})"
+                    )
             routes[name] = RouteConfig(
                 name=name,
                 cheap_model=cheap_model,
@@ -126,6 +138,7 @@ class GatewayConfig:
                 full_provider=full_provider,
                 cache=bool(r.get("cache", False)),
                 agreement=agreement,
+                agreement_model=agreement_model,
             )
 
         prices: dict[str, ModelPrice] = {}
