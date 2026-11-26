@@ -10,12 +10,12 @@ from agentfold.gateway.dashboard import (
 )
 
 _ROWS = [
-    {"mode": "active", "tier": "cheap", "cost_usd": 0.001},
-    {"mode": "active", "tier": "cheap", "cost_usd": 0.001},
-    {"mode": "active", "tier": "full", "cost_usd": 0.010},  # escalated
-    {"mode": "shadow", "tier": "full", "cost_usd": 0.013,
+    {"mode": "active", "tier": "cheap", "cost_usd": 0.001, "verifier": "binary"},
+    {"mode": "active", "tier": "cheap", "cost_usd": 0.001, "verifier": "binary"},
+    {"mode": "active", "tier": "full", "cost_usd": 0.010, "verifier": "binary"},  # escalated
+    {"mode": "shadow", "tier": "full", "cost_usd": 0.013, "verifier": "binary",
      "would_be_tier": "cheap", "would_be_cost_usd": 0.001, "would_be_saving_usd": 0.009},
-    {"mode": "shadow", "tier": "full", "cost_usd": 0.013,
+    {"mode": "shadow", "tier": "full", "cost_usd": 0.013, "verifier": "binary",
      "would_be_tier": "full", "would_be_cost_usd": 0.011, "would_be_saving_usd": -0.001},
 ]
 
@@ -37,6 +37,34 @@ def test_summarize_counts_and_saving() -> None:
 def test_summarize_empty() -> None:
     s = summarize([])
     assert s.n == 0 and s.shadow_saving_pct == 0.0 and s.actual_spend_usd == 0.0
+
+
+def test_quality_checked_requires_binary_or_scored() -> None:
+    # all shadow rows used binary -> quality-gated.
+    s = summarize(_ROWS)
+    assert s.saving_quality_checked is True
+    assert s.shadow_verifiers == {"binary": 2}
+    assert "NOT quality-checked" not in format_text(s)
+
+
+def test_heuristic_saving_flagged_not_quality_checked() -> None:
+    rows = [
+        {"mode": "shadow", "tier": "full", "cost_usd": 0.01, "verifier": "heuristic",
+         "would_be_tier": "cheap", "would_be_cost_usd": 0.001, "would_be_saving_usd": 0.009},
+    ]
+    s = summarize(rows)
+    assert s.saving_quality_checked is False
+    text = format_text(s)
+    assert "NOT quality-checked" in text
+    assert "⚠ not quality-checked" in format_html(s)
+
+
+def test_missing_verifier_treated_as_unchecked() -> None:
+    rows = [
+        {"mode": "shadow", "tier": "full", "cost_usd": 0.01,
+         "would_be_tier": "cheap", "would_be_cost_usd": 0.001, "would_be_saving_usd": 0.009},
+    ]
+    assert summarize(rows).saving_quality_checked is False
 
 
 def test_format_text_and_html_smoke() -> None:

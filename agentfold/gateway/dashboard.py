@@ -17,9 +17,13 @@ dashboard reports utilization (tier split + actual spend) honestly, not a saving
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+# Verifiers that actually check the cheap answer's quality before accepting it.
+# A saving measured with any OTHER verifier is cost-only (quality unguarded).
+_QUALITY_VERIFIERS = {"binary", "scored"}
 
 
 @dataclass
@@ -36,6 +40,9 @@ class DashboardSummary:
     shadow_would_be_usd: float
     shadow_saving_usd: float
     shadow_saving_pct: float
+    # Verifier modes seen among shadow rows, and whether the saving is quality-gated.
+    shadow_verifiers: dict[str, int] = field(default_factory=dict)
+    saving_quality_checked: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -62,6 +69,7 @@ def summarize(rows: list[dict[str, Any]]) -> DashboardSummary:
     n_active = n_shadow = cheap = full = active_full = 0
     spend = 0.0
     s_full = s_would = s_saving = 0.0
+    shadow_verifiers: dict[str, int] = {}
     for r in rows:
         mode = r.get("mode")
         tier = r.get("tier")
@@ -81,6 +89,14 @@ def summarize(rows: list[dict[str, Any]]) -> DashboardSummary:
             s_would += would
             s_saving += saving
             s_full += would + saving
+            v = str(r.get("verifier", "unknown"))
+            shadow_verifiers[v] = shadow_verifiers.get(v, 0) + 1
+    # The saving is quality-gated only if EVERY shadow request used a verifier
+    # that actually checks the cheap answer (binary/scored). A heuristic/off/
+    # unknown verifier makes the saving cost-only.
+    quality_checked = n_shadow > 0 and all(
+        v in _QUALITY_VERIFIERS for v in shadow_verifiers
+    )
     return DashboardSummary(
         n=len(rows),
         n_active=n_active,
@@ -93,6 +109,8 @@ def summarize(rows: list[dict[str, Any]]) -> DashboardSummary:
         shadow_would_be_usd=s_would,
         shadow_saving_usd=s_saving,
         shadow_saving_pct=(s_saving / s_full * 100.0) if s_full else 0.0,
+        shadow_verifiers=shadow_verifiers,
+        saving_quality_checked=quality_checked,
     )
 
 
@@ -106,24 +124,40 @@ def format_text(s: DashboardSummary) -> str:
     if s.n_active:
         out.append(f"active escalation: {s.active_escalation_rate * 100:.1f}% served by full")
     if s.n_shadow:
+        verifiers = ", ".join(f"{k}×{v}" for k, v in sorted(s.shadow_verifiers.items()))
         out += [
             "--- shadow-measured saving ---",
+            f"verifier:        {verifiers}",
             f"always-full:     ${s.shadow_always_full_usd:.6f}",
             f"routed would-be: ${s.shadow_would_be_usd:.6f}",
             f"SAVING:          ${s.shadow_saving_usd:.6f}  ({s.shadow_saving_pct:.1f}%)",
         ]
+        if not s.saving_quality_checked:
+            out.append(
+                "⚠ NOT quality-checked: this saving used a verifier that does not "
+                "check the cheap answer (heuristic/off/unknown). It is a COST figure "
+                "only — re-run with verifier=binary or scored to gate quality before "
+                "trusting it."
+            )
     else:
         out.append("(no shadow traffic -> no saving number; run a key in shadow mode to measure)")
     return "\n".join(out) + "\n"
 
 
 def format_html(s: DashboardSummary) -> str:
-    saving_block = (
-        f"<tr><td>Would-be saving (shadow)</td><td><b>${s.shadow_saving_usd:.4f} "
-        f"({s.shadow_saving_pct:.1f}%)</b></td></tr>"
-        if s.n_shadow
-        else "<tr><td>Saving</td><td>run shadow mode to measure</td></tr>"
-    )
+    if s.n_shadow:
+        warn = (
+            ""
+            if s.saving_quality_checked
+            else " <span style='color:#b00'>⚠ not quality-checked "
+            "(heuristic/off verifier — cost only)</span>"
+        )
+        saving_block = (
+            f"<tr><td>Would-be saving (shadow)</td><td><b>${s.shadow_saving_usd:.4f} "
+            f"({s.shadow_saving_pct:.1f}%)</b>{warn}</td></tr>"
+        )
+    else:
+        saving_block = "<tr><td>Saving</td><td>run shadow mode to measure</td></tr>"
     return f"""<!doctype html><html><head><meta charset="utf-8">
 <title>agentfold gateway — savings</title>
 <style>body{{font:14px system-ui,sans-serif;margin:2rem;color:#111}}

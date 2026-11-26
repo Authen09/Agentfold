@@ -133,6 +133,7 @@ def test_events_log_written_with_routing_outcome(tmp_path) -> None:
     active, shadow = rows
     assert active["mode"] == "active" and active["tier"] == "cheap"
     assert active["key"].startswith("…")  # key redacted, not stored in full
+    assert active["verifier"] == "heuristic"  # recorded so the dashboard can judge the saving
     assert "cost_usd" in active and "content" not in json.dumps(active)
     # shadow row carries the would-be saving for the dashboard.
     assert shadow["mode"] == "shadow"
