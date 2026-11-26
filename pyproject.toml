@@ -5,12 +5,15 @@ build-backend = "hatchling.build"
 [project]
 name = "agentfold"
 dynamic = ["version"]
-description = "Compile a LangGraph multi-agent workflow into a single cached conversation, when provably safe."
+description = "Cut your LLM/agent bill two ways: route (an OpenAI-compatible gateway) and compile (fold a LangGraph workflow into one cached conversation) — measured, not promised."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 authors = [{ name = "agentfold contributors" }]
-keywords = ["langgraph", "agents", "llm", "prompt-cache", "cost"]
+keywords = [
+    "llm", "agents", "cost", "gateway", "proxy", "openai-compatible",
+    "routing", "model-routing", "prompt-cache", "langgraph",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
