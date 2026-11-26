@@ -23,7 +23,12 @@ from agentfold.gateway.budget_store import BudgetStore, InMemoryBudgetStore
 from agentfold.gateway.config import GatewayConfig, RouteConfig
 from agentfold.gateway.route_call import BudgetRejected, route_call
 from agentfold.gateway.stream import sse_stream
-from agentfold.gateway.translate import extract_tools, internal_to_openai, openai_to_internal
+from agentfold.gateway.translate import (
+    extract_tool_choice,
+    extract_tools,
+    internal_to_openai,
+    openai_to_internal,
+)
 from agentfold.llm.types import BudgetExceeded
 from agentfold.route.verifier import (
     Verdict,
@@ -121,6 +126,8 @@ def create_app(
             return _error(f"route {keycfg.route!r} is not configured", 500, "config_error")
 
         tools = extract_tools(body)
+        tool_choice = extract_tool_choice(body)
+        include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
         force_full = stream and keycfg.stream_passthrough
         verifier = _build_verifier(route, client)
         exhausted = store.exhausted(key, keycfg.monthly_cap_usd)
@@ -142,6 +149,7 @@ def create_app(
                 budget_exhausted=exhausted,
                 on_cap=keycfg.on_cap,
                 tools=tools,
+                tool_choice=tool_choice,
                 force_full=force_full,
                 on_event=_event_logger(suffix),
             )
@@ -156,10 +164,18 @@ def create_app(
                 "gateway spend backstop reached; please retry later",
                 503, "service_unavailable",
             )
-        except Exception:  # noqa: BLE001 - correctness-first: never 500 / leak internals
+        except Exception as exc:  # noqa: BLE001 - correctness-first: never 500 / leak internals
             # A provider/upstream failure must not corrupt or expose the request.
-            # Logged server-side (with traceback) so a real bug is not invisible,
-            # while the caller gets a clean 502 with no internal detail.
+            # A 4xx from the upstream model is the CALLER's bad request (e.g. an
+            # unsupported tool_choice) -> surface that status, not a 502, so they
+            # can fix it. Everything else is a 502. Full detail is logged
+            # server-side; the caller never sees internal text.
+            status = getattr(exc, "status_code", None)
+            if isinstance(status, int) and 400 <= status < 500:
+                logger.warning("gateway %d key=…%s upstream rejected request", status, suffix)
+                return _error(
+                    "the upstream model rejected the request", status, "invalid_request_error"
+                )
             logger.exception("gateway 502 key=…%s upstream/provider error", suffix)
             return _error("upstream provider error", 502, "upstream_error")
 
@@ -175,6 +191,14 @@ def create_app(
             headers["x-agentfold-would-save-usd"] = f"{result.would_be_saving_usd:.8f}"
 
         if stream:
+            usage = None
+            if include_usage:
+                u = result.response.usage
+                usage = {
+                    "prompt_tokens": u.total_input,
+                    "completion_tokens": u.output_tokens,
+                    "total_tokens": u.total_input + u.output_tokens,
+                }
             # Routing already chose the answer (buffered); re-emit it as SSE.
             return StreamingResponse(
                 sse_stream(
@@ -182,6 +206,7 @@ def create_app(
                     model=alias,
                     finish_reason=result.response.finish_reason or "stop",
                     tool_calls=result.response.tool_calls,
+                    usage=usage,
                 ),
                 media_type="text/event-stream",
                 headers=headers,

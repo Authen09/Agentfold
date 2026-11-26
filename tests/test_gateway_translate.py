@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from agentfold.gateway.translate import (
+    extract_tool_choice,
     extract_tools,
     internal_to_openai,
     openai_to_internal,
@@ -139,3 +140,34 @@ def test_extract_tools_normalizes_legacy_functions() -> None:
 
 def test_extract_tools_none_when_absent() -> None:
     assert extract_tools({"messages": []}) is None
+
+
+def test_extract_tool_choice() -> None:
+    assert extract_tool_choice({"tool_choice": "required"}) == "required"
+    assert extract_tool_choice({"function_call": "auto"}) == "auto"  # legacy
+    assert extract_tool_choice({"messages": []}) is None
+
+
+def test_openai_to_internal_preserves_tool_calls_and_results() -> None:
+    body = {
+        "model": "m",
+        "messages": [
+            {"role": "user", "content": "weather in Paris?"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {"id": "c1", "type": "function",
+                     "function": {"name": "get_weather", "arguments": "{}"}}
+                ],
+            },
+            {"role": "tool", "tool_call_id": "c1", "content": "15C sunny"},
+        ],
+    }
+    _system, messages, has_tools, _alias, _stream = openai_to_internal(body)
+    assert has_tools is True
+    # Assistant tool_calls preserved on the turn.
+    assert messages[1]["role"] == "assistant"
+    assert messages[1]["tool_calls"][0]["id"] == "c1"
+    # Tool result preserved (not dropped) with its call id.
+    assert messages[2] == {"role": "tool", "content": "15C sunny", "tool_call_id": "c1"}

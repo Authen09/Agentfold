@@ -118,3 +118,63 @@ def test_live_tool_round_trip() -> None:
     # The model usually calls the tool; if it does, the call is well-formed.
     if choice["finish_reason"] == "tool_calls":
         assert choice["message"]["tool_calls"][0]["function"]["name"] == "get_weather"
+
+
+_WEATHER_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_weather",
+        "description": "Get the current weather for a city.",
+        "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"],
+        },
+    },
+}
+
+
+@_skip_no_key
+def test_live_multi_turn_tool_conversation() -> None:
+    tc = _tc()
+    # Turn 1: ask, expect a tool call. (These models don't support FORCED
+    # tool_choice, so we rely on a clear prompt + auto choice; skip if the model
+    # chose to answer directly rather than call the tool.)
+    r1 = tc.post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer sk-active"},
+        json={
+            "model": "agentfold-auto",
+            "messages": [
+                {"role": "user",
+                 "content": "Call the get_weather tool for Paris. Do not answer directly."}
+            ],
+            "tools": [_WEATHER_TOOL],
+        },
+    )
+    assert r1.status_code == 200
+    choice1 = r1.json()["choices"][0]
+    if choice1["finish_reason"] != "tool_calls":
+        pytest.skip("model answered directly instead of calling the tool")
+    call = choice1["message"]["tool_calls"][0]
+
+    # Turn 2: feed the tool result back; the model should now ANSWER using it,
+    # which only works if the multi-turn tool history is translated correctly.
+    r2 = tc.post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer sk-active"},
+        json={
+            "model": "agentfold-auto",
+            "messages": [
+                {"role": "user", "content": "What's the weather in Paris? Use the tool."},
+                {"role": "assistant", "content": "", "tool_calls": [call]},
+                {"role": "tool", "tool_call_id": call["id"],
+                 "content": "18 degrees Celsius and sunny"},
+            ],
+            "tools": [_WEATHER_TOOL],
+        },
+    )
+    assert r2.status_code == 200
+    content = r2.json()["choices"][0]["message"]["content"] or ""
+    # It should reflect the tool result rather than re-calling blindly.
+    assert "18" in content or "sunny" in content.lower()

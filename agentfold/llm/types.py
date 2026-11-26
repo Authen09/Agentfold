@@ -102,4 +102,5 @@ class Provider(Protocol):
         cache: bool = False,
         stop_sequences: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
+        tool_choice: Any = None,
     ) -> LLMResponse: ...

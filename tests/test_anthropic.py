@@ -168,3 +168,58 @@ def test_text_response_has_stop_finish_reason() -> None:
     )
     assert resp.finish_reason == "stop"
     assert resp.tool_calls is None
+
+
+def test_plain_messages_pass_through_unchanged() -> None:
+    from agentfold.llm.anthropic import _to_anthropic_messages
+
+    msgs = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "yo"}]
+    assert _to_anthropic_messages(msgs) == msgs
+
+
+def test_multi_turn_tool_conversation_translated() -> None:
+    from agentfold.llm.anthropic import _to_anthropic_messages
+
+    msgs = [
+        {"role": "user", "content": "weather in Paris?"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"id": "call_1", "type": "function",
+                 "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'}}
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "15C sunny"},
+    ]
+    out = _to_anthropic_messages(msgs)
+    assert out[0] == {"role": "user", "content": "weather in Paris?"}
+    # assistant tool_calls -> tool_use block
+    assert out[1]["role"] == "assistant"
+    tu = out[1]["content"][0]
+    assert tu["type"] == "tool_use"
+    assert tu["id"] == "call_1" and tu["name"] == "get_weather"
+    assert tu["input"] == {"city": "Paris"}
+    # tool result -> user message with tool_result block
+    assert out[2]["role"] == "user"
+    tr = out[2]["content"][0]
+    assert tr == {"type": "tool_result", "tool_use_id": "call_1", "content": "15C sunny"}
+
+
+def test_tool_choice_translation() -> None:
+    from agentfold.llm.anthropic import _openai_tool_choice_to_anthropic as f
+
+    assert f(None) is None
+    assert f("auto") is None
+    assert f("none") is None
+    assert f("required") == {"type": "any"}
+    assert f({"type": "function", "function": {"name": "g"}}) == {"type": "tool", "name": "g"}
+
+
+def test_tool_choice_forwarded_in_complete() -> None:
+    p = AnthropicProvider(client=_RecorderClient())
+    p.complete(
+        model="claude-sonnet-5-5", system="s", messages=[{"role": "user", "content": "x"}],
+        tools=[{"type": "function", "function": {"name": "g"}}], tool_choice="required",
+    )
+    assert p._client.last_kwargs["tool_choice"] == {"type": "any"}

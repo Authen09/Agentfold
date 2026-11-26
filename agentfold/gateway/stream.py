@@ -52,11 +52,14 @@ def sse_stream(
     created: int | None = None,
     finish_reason: str = "stop",
     tool_calls: list[dict[str, Any]] | None = None,
+    usage: dict[str, int] | None = None,
 ) -> Iterator[str]:
     """Yield OpenAI ``chat.completion.chunk`` SSE events for a buffered answer.
 
     Emits a role delta, then either tool-call deltas or content deltas, then a
-    terminal delta carrying ``finish_reason``, then ``[DONE]``.
+    terminal delta carrying ``finish_reason``; if ``usage`` is given (the client
+    asked via ``stream_options.include_usage``) a final usage-only chunk follows,
+    then ``[DONE]``.
     """
     rid = request_id or f"chatcmpl-{uuid.uuid4().hex}"
     ts = created if created is not None else int(time.time())
@@ -85,6 +88,12 @@ def sse_stream(
         for piece in _content_pieces(text):
             yield delta({"content": piece})
 
-    # 3. terminal delta + DONE sentinel
+    # 3. terminal delta
     yield delta({}, finish_reason)
+
+    # 4. optional usage-only chunk (OpenAI stream_options.include_usage)
+    if usage is not None:
+        yield _event({**base, "choices": [], "usage": usage})
+
+    # 5. DONE sentinel
     yield "data: [DONE]\n\n"

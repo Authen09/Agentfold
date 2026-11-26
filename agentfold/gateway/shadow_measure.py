@@ -27,7 +27,7 @@ from typing import Any
 
 from agentfold.gateway.route_call import route_call
 from agentfold.gateway.translate import openai_to_internal
-from agentfold.llm.types import Message
+from agentfold.llm.types import BudgetExceeded, Message
 from agentfold.route.verifier import (
     Verdict,
     Verifier,
@@ -48,6 +48,7 @@ class ShadowSummary:
     saving_pct: float  # saving as a % of always-full
     escalation_rate: float  # fraction of prompts that would escalate to full
     actual_spend_usd: float  # what this shadow run actually spent (cheap+verify+full)
+    stopped_early: bool = False  # True if the budget backstop halted the run partway
 
     def as_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -102,12 +103,18 @@ def measure(
     """
     full_sum = would_sum = spend = 0.0
     escalations = 0
+    stopped_early = False
     rows: list[dict[str, Any]] = []
     for i, (system, messages) in enumerate(prompts):
-        r = route_call(
-            client, system=system, messages=messages, has_tools=False,
-            mode="shadow", cheap_model=cheap_model, full_model=full_model, verifier=verifier,
-        )
+        try:
+            r = route_call(
+                client, system=system, messages=messages, has_tools=False,
+                mode="shadow", cheap_model=cheap_model, full_model=full_model, verifier=verifier,
+            )
+        except BudgetExceeded:
+            # Spend backstop hit: keep every row measured so far, stop cleanly.
+            stopped_early = True
+            break
         would_be = r.would_be_cost_usd or 0.0
         saving = r.would_be_saving_usd or 0.0
         full_cost = would_be + saving  # shadow records saving = full - would_be
@@ -125,7 +132,7 @@ def measure(
                 "saving_usd": round(saving, 8),
             }
         )
-    n = len(prompts)
+    n = len(rows)  # prompts actually processed (may be < len(prompts) if stopped early)
     saving_total = full_sum - would_sum
     return (
         ShadowSummary(
@@ -136,6 +143,7 @@ def measure(
             saving_pct=(saving_total / full_sum * 100.0) if full_sum else 0.0,
             escalation_rate=(escalations / n) if n else 0.0,
             actual_spend_usd=spend,
+            stopped_early=stopped_early,
         ),
         rows,
     )
@@ -152,7 +160,9 @@ def _format(summary: ShadowSummary, *, cheap: str, full: str, verifier: str) -> 
         f"would-be SAVING:    ${s.saving_usd:.6f}   ({s.saving_pct:.1f}% of always-full)\n"
         f"escalation rate:    {s.escalation_rate * 100:.1f}%  (prompts that would go to full)\n"
         f"actual shadow spend:${s.actual_spend_usd:.6f}  (cheap+verify+full this run)\n"
-        "(saving is measured on these prompts; it is not a guarantee for other traffic.)\n"
+        + ("** STOPPED EARLY: AGENTFOLD_MAX_USD backstop hit; results are partial. **\n"
+           if s.stopped_early else "")
+        + "(saving is measured on these prompts; it is not a guarantee for other traffic.)\n"
     )
 
 

@@ -46,6 +46,18 @@ def test_measure_all_escalate_when_verifier_unsure(tmp_path) -> None:
     assert summary.saving_usd <= 0
 
 
+def test_measure_stops_early_on_budget_cap(tmp_path) -> None:
+    # A small cap trips partway; measure must return partial results, not crash.
+    client = BudgetedClient(FakeLLM(), log_path=tmp_path / "g.jsonl", max_usd=1e-3)
+    summary, rows = measure(
+        client, _prompts() * 5, cheap_model=CHEAP, full_model=FULL,
+        verifier=make_heuristic_verifier(),
+    )
+    assert summary.stopped_early is True
+    assert summary.n == len(rows)
+    assert 0 <= summary.n < 15  # stopped before processing all 15
+
+
 def test_load_prompts_both_shapes(tmp_path) -> None:
     p = tmp_path / "prompts.jsonl"
     p.write_text(

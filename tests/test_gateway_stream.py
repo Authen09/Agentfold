@@ -46,6 +46,20 @@ def test_sse_stream_shape_and_done() -> None:
     assert chunks[-1]["choices"][0]["finish_reason"] == "stop"
 
 
+def test_sse_stream_usage_chunk() -> None:
+    usage = {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4}
+    events = _parse(list(sse_stream("hi", model="m", usage=usage)))
+    assert events[-1] == "[DONE]"
+    usage_chunks = [c for c in events[:-1] if isinstance(c, dict) and c.get("usage")]
+    assert usage_chunks[-1]["usage"]["total_tokens"] == 4
+    assert usage_chunks[-1]["choices"] == []
+
+
+def test_sse_stream_no_usage_chunk_by_default() -> None:
+    events = _parse(list(sse_stream("hi", model="m")))
+    assert not any(isinstance(c, dict) and c.get("usage") for c in events[:-1])
+
+
 def test_sse_stream_tool_calls() -> None:
     tc = [{"id": "call_1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]
     events = _parse(list(sse_stream("", model="m", tool_calls=tc, finish_reason="tool_calls")))

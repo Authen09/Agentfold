@@ -65,14 +65,30 @@ def openai_to_internal(
         role = str(msg.get("role", "user")).lower().strip()
         text = _flatten_content(msg.get("content"))
         if role in _TOOL_ROLES:
+            # Preserve tool RESULTS (with their call id) so multi-turn tool
+            # conversations keep their context — the provider turns these into
+            # Anthropic tool_result blocks. Dropping them broke agent loops.
             has_tool_turn = True
+            turns.append(
+                {
+                    "role": "tool",
+                    "content": text,
+                    "tool_call_id": msg.get("tool_call_id") or msg.get("id", ""),
+                }
+            )
             continue
         if role in _SYSTEM_ROLES:
             if text:
                 system_parts.append(text)
             continue
         norm = "assistant" if role in _ASSISTANT_ROLES else "user"
-        turns.append({"role": norm, "content": text})
+        turn: Message = {"role": norm, "content": text}
+        # Preserve an assistant turn's tool_calls so the model sees its own prior
+        # tool requests on the next turn.
+        if norm == "assistant" and msg.get("tool_calls"):
+            turn["tool_calls"] = msg["tool_calls"]
+            has_tool_turn = True
+        turns.append(turn)
 
     has_tools = bool(body.get("tools") or body.get("functions")) or has_tool_turn
     system = "\n".join(system_parts) if system_parts else None
@@ -94,6 +110,11 @@ def extract_tools(body: dict[str, Any]) -> list[dict[str, Any]] | None:
     if isinstance(functions, list) and functions:
         return [{"type": "function", "function": f} for f in functions if isinstance(f, dict)]
     return None
+
+
+def extract_tool_choice(body: dict[str, Any]) -> Any:
+    """The request's ``tool_choice`` (or legacy ``function_call``), or ``None``."""
+    return body.get("tool_choice", body.get("function_call"))
 
 
 def internal_to_openai(

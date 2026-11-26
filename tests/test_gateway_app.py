@@ -144,6 +144,26 @@ def test_provider_error_is_502_not_500(tmp_path) -> None:
     assert "provider down" not in r.text
 
 
+def test_upstream_4xx_surfaces_as_4xx_not_502(tmp_path) -> None:
+    class _BadRequest(Exception):
+        status_code = 400
+
+    class _Boom:
+        def complete(self, **_kwargs):
+            raise _BadRequest("unsupported tool_choice for this model")
+
+    budgeted = BudgetedClient(_Boom(), log_path=tmp_path / "g.jsonl", max_usd=100.0)
+    tc = TestClient(create_app(_config(), budgeted))
+    r = tc.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {ACTIVE_KEY}"},
+        json=_body(),
+    )
+    # A 4xx from upstream is the caller's bad request, surfaced as 4xx (not 502).
+    assert r.status_code == 400
+    assert "unsupported tool_choice" not in r.text  # upstream detail not leaked
+
+
 def test_global_backstop_is_503_not_500(tmp_path) -> None:
     # A minuscule global cap trips BudgetExceeded on the first completed call.
     budgeted = BudgetedClient(FakeLLM(), log_path=tmp_path / "g.jsonl", max_usd=1e-6)
@@ -262,6 +282,46 @@ def test_streamed_tool_request_emits_tool_call_delta(tmp_path) -> None:
     ]
     assert tool_deltas and tool_deltas[0][0]["function"]["name"] == "get_weather"
     assert chunks[-1]["choices"][0]["finish_reason"] == "tool_calls"
+
+
+def test_streaming_include_usage_emits_usage_chunk(tmp_path) -> None:
+    body = _body()
+    body["stream"] = True
+    body["stream_options"] = {"include_usage": True}
+    r = _client(tmp_path).post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {ACTIVE_KEY}"},
+        json=body,
+    )
+    assert r.status_code == 200
+    chunks = _sse_payloads(r.text)
+    usage_chunks = [c for c in chunks if c.get("usage")]
+    assert usage_chunks and usage_chunks[-1]["usage"]["total_tokens"] > 0
+    assert usage_chunks[-1]["choices"] == []
+
+
+def test_multi_turn_tool_conversation_does_not_crash(tmp_path) -> None:
+    # A follow-up turn carrying a tool result must be accepted (not 500) and
+    # routed to full. (Real tool-result -> answer fidelity is covered by the
+    # Anthropic translation unit tests + the live test.)
+    body = {
+        "model": "agentfold-auto",
+        "messages": [
+            {"role": "user", "content": "weather in Paris?"},
+            {"role": "assistant", "content": "",
+             "tool_calls": [{"id": "c1", "type": "function",
+                             "function": {"name": "get_weather", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "15C sunny"},
+        ],
+        "tools": [{"type": "function", "function": {"name": "get_weather", "parameters": {}}}],
+    }
+    r = _client(tmp_path).post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {ACTIVE_KEY}"},
+        json=body,
+    )
+    assert r.status_code == 200
+    assert r.headers["x-agentfold-tier"] == "full"
 
 
 def test_stream_passthrough_key_skips_routing(tmp_path) -> None:

@@ -68,6 +68,7 @@ def _call(
     messages: list[Message],
     label: str,
     tools: list[dict[str, Any]] | None = None,
+    tool_choice: Any = None,
 ) -> tuple[LLMResponse, float]:
     """One metered call; returns (response, this call's USD cost).
 
@@ -78,7 +79,8 @@ def _call(
     state would mis-attribute cost across interleaved calls.
     """
     resp = client.call(
-        model=model, system=system, messages=messages, label=label, tools=tools
+        model=model, system=system, messages=messages, label=label,
+        tools=tools, tool_choice=tool_choice,
     )
     cost = cost_usd(model, resp.usage, getattr(client, "prices", None))
     return resp, cost
@@ -98,6 +100,7 @@ def route_call(
     on_cap: str = "fail_open",
     question: str | None = None,
     tools: list[dict[str, Any]] | None = None,
+    tool_choice: Any = None,
     force_full: bool = False,
     on_event: EventHook | None = None,
 ) -> RouteCallResult:
@@ -107,9 +110,15 @@ def route_call(
         if on_event is not None:
             on_event(kind, info)
 
-    def _passthrough(reason: str, pass_tools: list[dict[str, Any]] | None) -> RouteCallResult:
+    def _passthrough(
+        reason: str,
+        pass_tools: list[dict[str, Any]] | None,
+        pass_choice: Any = None,
+    ) -> RouteCallResult:
         # Full model, no routing. Tools are forwarded so the model can call them.
-        resp, cost = _call(client, full_model, system, messages, "gateway:full", pass_tools)
+        resp, cost = _call(
+            client, full_model, system, messages, "gateway:full", pass_tools, pass_choice
+        )
         shadow = mode == "shadow"
         emit("passthrough", {"reason": reason, "tier": "full", "cost_usd": cost})
         return RouteCallResult(
@@ -120,19 +129,22 @@ def route_call(
             would_be_saving_usd=0.0 if shadow else None,
         )
 
-    # 1. Tool turns have no final answer to verify -> full, with tools forwarded.
-    if has_tools:
-        return _passthrough("tools-passthrough", tools)
+    # 1. Budget exhausted + reject policy halts EVERYTHING (even tool turns),
+    #    before any model call. fail_open falls through to the passthroughs below.
+    if budget_exhausted and on_cap == "reject":
+        emit("fail_open", {"reason": "budget-reject"})
+        raise BudgetRejected("per-key budget cap reached; request rejected (on_cap=reject)")
 
-    # 2. Stream passthrough (per-key): skip routing to keep first-token latency low.
+    # 2. Tool turns have no final answer to verify -> full, with tools + choice.
+    if has_tools:
+        return _passthrough("tools-passthrough", tools, tool_choice)
+
+    # 3. Stream passthrough (per-key): skip routing to keep first-token latency low.
     if force_full:
         return _passthrough("stream-passthrough", None)
 
-    # 3. Budget exhausted for this key.
+    # 4. Budget exhausted (fail_open): serve at full without routing.
     if budget_exhausted:
-        if on_cap == "reject":
-            emit("fail_open", {"reason": "budget-reject"})
-            raise BudgetRejected("per-key budget cap reached; request rejected (on_cap=reject)")
         return _passthrough("budget-fail-open", None)
 
     # 4. Cascade: run cheap, then verify it.

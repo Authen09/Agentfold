@@ -55,6 +55,97 @@ def _openai_tools_to_anthropic(tools: list[dict[str, Any]]) -> list[dict[str, An
     return out
 
 
+def _openai_tool_choice_to_anthropic(tool_choice: Any) -> dict[str, Any] | None:
+    """Translate OpenAI ``tool_choice`` to Anthropic's. ``None``/``"auto"`` ->
+    Anthropic default (omit); ``"required"`` -> any; a named function -> that tool.
+    ``"none"`` is best-effort left as default (model may still answer directly)."""
+    if tool_choice is None or tool_choice == "auto" or tool_choice == "none":
+        return None
+    if tool_choice == "required":
+        return {"type": "any"}
+    if isinstance(tool_choice, dict):
+        fn = tool_choice.get("function", tool_choice)
+        if isinstance(fn, dict) and fn.get("name"):
+            return {"type": "tool", "name": fn["name"]}
+    return None
+
+
+def _text_of_content(content: Any) -> str:
+    """Flatten OpenAI message content (str or list of parts) to text."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, (list, tuple)):
+        parts = []
+        for b in content:
+            if isinstance(b, dict) and b.get("type", "text") == "text" and b.get("text"):
+                parts.append(str(b["text"]))
+            elif b is not None and not isinstance(b, dict):
+                parts.append(str(b))
+        return "\n".join(parts)
+    return str(content)
+
+
+def _to_anthropic_messages(messages: list[Message]) -> list[dict[str, Any]]:
+    """Translate OpenAI-shaped turns to Anthropic message format.
+
+    Plain ``{"role","content"}`` text turns pass through unchanged (so every
+    non-tool caller is unaffected). Tool turns are translated so multi-turn tool
+    conversations work: an assistant turn carrying ``tool_calls`` becomes an
+    assistant message with ``tool_use`` blocks, and ``role:"tool"`` results are
+    gathered into a following user message of ``tool_result`` blocks (Anthropic
+    puts tool results in a user turn, and several in one turn).
+    """
+    out: list[dict[str, Any]] = []
+    pending_results: list[dict[str, Any]] = []
+
+    def flush() -> None:
+        nonlocal pending_results
+        if pending_results:
+            out.append({"role": "user", "content": pending_results})
+            pending_results = []
+
+    for m in messages:
+        role = m.get("role")
+        if role == "tool":
+            pending_results.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": m.get("tool_call_id", ""),
+                    "content": _text_of_content(m.get("content")),
+                }
+            )
+            continue
+        flush()
+        if role == "assistant" and m.get("tool_calls"):
+            blocks: list[dict[str, Any]] = []
+            text = _text_of_content(m.get("content"))
+            if text:
+                blocks.append({"type": "text", "text": text})
+            for tc in m["tool_calls"]:
+                fn = tc.get("function", {}) if isinstance(tc, dict) else {}
+                args = fn.get("arguments", "{}")
+                try:
+                    inp = json.loads(args) if isinstance(args, str) else (args or {})
+                except json.JSONDecodeError:
+                    inp = {}
+                blocks.append(
+                    {
+                        "type": "tool_use",
+                        "id": tc.get("id", ""),
+                        "name": fn.get("name", ""),
+                        "input": inp,
+                    }
+                )
+            out.append({"role": "assistant", "content": blocks})
+        else:
+            # Plain turn: pass content through as-is (string, or already-blocks).
+            out.append({"role": role, "content": m.get("content")})
+    flush()
+    return out
+
+
 def _anthropic_tool_calls(content: Any) -> list[dict[str, Any]]:
     """Extract Anthropic ``tool_use`` blocks as OpenAI-shape ``tool_calls``."""
     calls: list[dict[str, Any]] = []
@@ -140,11 +231,14 @@ class AnthropicProvider:
         cache: bool = False,
         stop_sequences: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
+        tool_choice: Any = None,
     ) -> LLMResponse:
         kwargs: dict[str, Any] = {
             "model": model,
             "max_tokens": self.max_tokens,
-            "messages": messages,
+            # Translate OpenAI-shaped turns (incl. tool_calls / tool results) to
+            # Anthropic blocks; plain text turns pass through unchanged.
+            "messages": _to_anthropic_messages(messages),
             "output_config": {"effort": self.effort},
         }
         if system is not None:
@@ -161,6 +255,9 @@ class AnthropicProvider:
             anth_tools = _openai_tools_to_anthropic(tools)
             if anth_tools:
                 kwargs["tools"] = anth_tools
+                choice = _openai_tool_choice_to_anthropic(tool_choice)
+                if choice is not None:
+                    kwargs["tool_choice"] = choice
         kwargs["thinking"] = self._thinking_payload(model)
 
         resp = self._client.messages.create(**kwargs)

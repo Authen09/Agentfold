@@ -67,6 +67,7 @@ class FakeLLM:
         cache: bool = False,
         stop_sequences: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
+        tool_choice: Any = None,
     ) -> LLMResponse:
         self.calls += 1
         if not messages:
@@ -103,6 +104,11 @@ class FakeLLM:
             first = tools[0]
             fn = first.get("function", first) if isinstance(first, dict) else {}
             name = str(fn.get("name", "tool")) if isinstance(fn, dict) else "tool"
+            # Honor an explicit tool_choice naming a specific function.
+            if isinstance(tool_choice, dict):
+                chosen = tool_choice.get("function", tool_choice)
+                if isinstance(chosen, dict) and chosen.get("name"):
+                    name = str(chosen["name"])
             tool_calls = [
                 {
                     "id": f"call_{digest}",

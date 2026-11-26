@@ -74,6 +74,7 @@ class BudgetedClient:
         label: str = "",
         stop_sequences: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
+        tool_choice: Any = None,
     ) -> LLMResponse:
         # Pre-call gate: never START a call once we've hit the cap.
         if self.spent_usd >= self.max_usd:
@@ -87,6 +88,8 @@ class BudgetedClient:
             extra["stop_sequences"] = stop_sequences
         if tools is not None:
             extra["tools"] = tools
+        if tool_choice is not None:
+            extra["tool_choice"] = tool_choice
         resp = self.provider.complete(
             model=model, system=system, messages=messages, cache=cache, **extra
         )
