@@ -55,15 +55,42 @@ def load_config(path: str | Path) -> GatewayConfig:
     return GatewayConfig.from_dict(data)
 
 
+def _build_provider(name: str) -> Any:
+    if name == "anthropic":
+        from agentfold.llm.anthropic import AnthropicProvider
+
+        return AnthropicProvider()
+    if name == "openai":
+        from agentfold.llm.openai import OpenAIProvider
+
+        return OpenAIProvider()
+    raise ValueError(f"unknown provider {name!r} (known: anthropic, openai)")
+
+
 def build_app(config: GatewayConfig | None = None, client: Any = None) -> Any:
-    """Build the ASGI app. ``client`` is injectable for tests; the default is a
-    live ``BudgetedClient(AnthropicProvider())`` (needs the anthropic extra + key)."""
+    """Build the ASGI app. ``client`` is injectable for tests; the default wires a
+    live ``BudgetedClient(MultiProvider(...))`` over the providers the config
+    references (needs each provider's extra + key).
+
+    Prices are the built-in table merged with the config's ``prices`` section;
+    every referenced model MUST have a price (so a cross-provider model with no
+    price fails loudly rather than being silently mispriced)."""
     cfg = config or build_default_config()
     if client is None:
-        from agentfold.llm.anthropic import AnthropicProvider
         from agentfold.llm.client import BudgetedClient
+        from agentfold.llm.multi import MultiProvider
+        from agentfold.llm.pricing import PRICES
 
-        client = BudgetedClient(AnthropicProvider())  # reads AGENTFOLD_MAX_USD
+        merged = {**PRICES, **cfg.prices}
+        missing = sorted(m for m in cfg.models() if m not in merged)
+        if missing:
+            raise ValueError(
+                f"no price for model(s) {missing}; add them under the config "
+                "'prices' section (provider prices are not hard-coded)"
+            )
+        providers = {name: _build_provider(name) for name in cfg.provider_names()}
+        multi = MultiProvider(providers, cfg.model_providers(), default="anthropic")
+        client = BudgetedClient(multi, prices=merged)  # reads AGENTFOLD_MAX_USD
     return create_app(cfg, client)
 
 

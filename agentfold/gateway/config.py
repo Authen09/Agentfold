@@ -11,26 +11,43 @@ Cross-provider routing (keeping the provider) is G2.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+
+from agentfold.llm.pricing import ModelPrice
 
 # Verifier modes understood by the app (built in app.py against the route).
 VERIFIER_MODES = {"heuristic", "binary", "scored", "off"}
 
+DEFAULT_PROVIDER = "anthropic"
 
-def _model_id(value: str) -> str:
-    """Strip a ``provider/`` prefix: ``anthropic/claude-haiku-5-5`` -> model id."""
-    return value.split("/", 1)[1] if "/" in value else value
+
+def _split_provider(value: str) -> tuple[str, str]:
+    """``anthropic/claude-haiku-5-5`` -> ("anthropic", "claude-haiku-5-5").
+
+    No prefix defaults to the Anthropic provider (the single-provider default).
+    """
+    if "/" in value:
+        provider, model = value.split("/", 1)
+        return provider.strip(), model.strip()
+    return DEFAULT_PROVIDER, value.strip()
 
 
 @dataclass
 class RouteConfig:
-    """A model alias the client sends as ``model``, mapped to a (cheap, full) pair."""
+    """A model alias the client sends as ``model``, mapped to a (cheap, full) pair.
+
+    Each tier carries its provider, so a route may mix providers (G2
+    cross-provider routing), e.g. cheap=anthropic/claude-haiku-5-5 and
+    full=openai/gpt-....
+    """
 
     name: str
     cheap_model: str
     full_model: str
     verifier: str = "heuristic"
+    cheap_provider: str = DEFAULT_PROVIDER
+    full_provider: str = DEFAULT_PROVIDER
 
 
 @dataclass
@@ -49,6 +66,23 @@ class KeyConfig:
 class GatewayConfig:
     routes: dict[str, RouteConfig]
     keys: dict[str, KeyConfig]
+    prices: dict[str, ModelPrice] = field(default_factory=dict)
+
+    def model_providers(self) -> dict[str, str]:
+        """{model_id: provider_name} across all routes (for MultiProvider)."""
+        out: dict[str, str] = {}
+        for r in self.routes.values():
+            out[r.cheap_model] = r.cheap_provider
+            out[r.full_model] = r.full_provider
+        return out
+
+    def provider_names(self) -> set[str]:
+        """Distinct provider names referenced by any route."""
+        return set(self.model_providers().values())
+
+    def models(self) -> set[str]:
+        """All model ids referenced by any route."""
+        return set(self.model_providers())
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> GatewayConfig:
@@ -60,11 +94,24 @@ class GatewayConfig:
                     f"route {name!r}: unknown verifier {verifier!r} "
                     f"(expected one of {sorted(VERIFIER_MODES)})"
                 )
+            cheap_provider, cheap_model = _split_provider(r["cheap"])
+            full_provider, full_model = _split_provider(r["full"])
             routes[name] = RouteConfig(
                 name=name,
-                cheap_model=_model_id(r["cheap"]),
-                full_model=_model_id(r["full"]),
+                cheap_model=cheap_model,
+                full_model=full_model,
                 verifier=verifier,
+                cheap_provider=cheap_provider,
+                full_provider=full_provider,
+            )
+
+        prices: dict[str, ModelPrice] = {}
+        for model, p in (data.get("prices") or {}).items():
+            prices[model] = ModelPrice(
+                input=float(p["input"]),
+                cache_read=float(p.get("cache_read", p["input"])),
+                cache_write=float(p.get("cache_write", p["input"])),
+                output=float(p["output"]),
             )
 
         keys: dict[str, KeyConfig] = {}
@@ -92,4 +139,4 @@ class GatewayConfig:
                 stream_passthrough=bool(k.get("stream_passthrough", False)),
             )
 
-        return cls(routes=routes, keys=keys)
+        return cls(routes=routes, keys=keys, prices=prices)

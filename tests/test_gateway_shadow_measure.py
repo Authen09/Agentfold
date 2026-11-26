@@ -67,7 +67,37 @@ def test_load_prompts_both_shapes(tmp_path) -> None:
         encoding="utf-8",
     )
     prompts = load_prompts(p)
-    assert prompts[0] == (None, [{"role": "user", "content": "hello"}])
-    system, messages = prompts[1]
+    assert prompts[0] == (None, [{"role": "user", "content": "hello"}], False)
+    system, messages, has_tools = prompts[1]
     assert system == "be terse"
     assert messages == [{"role": "user", "content": "hi"}]
+    assert has_tools is False
+
+
+def test_load_prompts_detects_tools() -> None:
+    import tempfile
+    from pathlib import Path
+
+    p = Path(tempfile.mkdtemp()) / "p.jsonl"
+    p.write_text(
+        '{"messages": [{"role": "user", "content": "weather?"}], '
+        '"tools": [{"type": "function", "function": {"name": "w"}}]}\n',
+        encoding="utf-8",
+    )
+    (_system, _messages, has_tools) = load_prompts(p)[0]
+    assert has_tools is True
+
+
+def test_tool_prompt_measured_as_zero_saving(tmp_path) -> None:
+    # A tool-bearing prompt is not routable -> passthrough to full -> zero saving,
+    # never counted as a routing win.
+    client = _client(tmp_path)
+    prompts = [(None, [{"role": "user", "content": "weather?"}], True)]
+    summary, rows = measure(
+        client, prompts, cheap_model=CHEAP, full_model=FULL,
+        verifier=make_heuristic_verifier(),
+    )
+    assert summary.n == 1
+    assert rows[0]["would_be_tier"] == "full"
+    assert rows[0]["saving_usd"] == 0.0
+    assert summary.saving_usd == 0.0

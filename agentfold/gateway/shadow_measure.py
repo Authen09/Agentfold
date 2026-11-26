@@ -36,7 +36,8 @@ from agentfold.route.verifier import (
     make_scored_verifier,
 )
 
-Prompt = tuple[str | None, list[Message]]
+# (system, messages, has_tools). has_tools is optional for older 2-tuple callers.
+Prompt = tuple[str | None, list[Message]] | tuple[str | None, list[Message], bool]
 
 
 @dataclass
@@ -80,11 +81,12 @@ def load_prompts(path: str | Path) -> list[Prompt]:
             continue
         obj = json.loads(line)
         if "messages" in obj:
-            system, messages, _has_tools, _alias, _stream = openai_to_internal(obj)
+            system, messages, has_tools, _alias, _stream = openai_to_internal(obj)
         else:
             system = obj.get("system")
             messages = [{"role": "user", "content": str(obj["prompt"])}]
-        prompts.append((system, messages))
+            has_tools = bool(obj.get("tools") or obj.get("functions"))
+        prompts.append((system, messages, has_tools))
     return prompts
 
 
@@ -105,10 +107,14 @@ def measure(
     escalations = 0
     stopped_early = False
     rows: list[dict[str, Any]] = []
-    for i, (system, messages) in enumerate(prompts):
+    for i, item in enumerate(prompts):
+        system, messages = item[0], item[1]
+        has_tools = item[2] if len(item) > 2 else False
         try:
             r = route_call(
-                client, system=system, messages=messages, has_tools=False,
+                # Tool requests are not routable (no final answer to verify) ->
+                # measured as passthrough to full = zero saving, never overstated.
+                client, system=system, messages=messages, has_tools=has_tools,
                 mode="shadow", cheap_model=cheap_model, full_model=full_model, verifier=verifier,
             )
         except BudgetExceeded:

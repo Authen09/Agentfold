@@ -53,6 +53,30 @@ def test_defaults_applied() -> None:
     assert cfg.keys["k"].on_cap == "fail_open"
 
 
+def test_cross_provider_route_parsing_and_prices() -> None:
+    cfg = GatewayConfig.from_dict(
+        {
+            "routes": {
+                "mix": {
+                    "cheap": "anthropic/claude-haiku-5-5",
+                    "full": "openai/gpt-x",
+                    "verifier": "heuristic",
+                }
+            },
+            "keys": {"k": {"route": "mix"}},
+            "prices": {"gpt-x": {"input": 1.0, "output": 2.0}},
+        }
+    )
+    route = cfg.routes["mix"]
+    assert (route.cheap_provider, route.cheap_model) == ("anthropic", "claude-haiku-5-5")
+    assert (route.full_provider, route.full_model) == ("openai", "gpt-x")
+    assert cfg.provider_names() == {"anthropic", "openai"}
+    assert cfg.model_providers()["gpt-x"] == "openai"
+    # prices parsed; cache_* default to input when omitted.
+    assert cfg.prices["gpt-x"].input == 1.0
+    assert cfg.prices["gpt-x"].cache_read == 1.0
+
+
 def test_unknown_route_on_key_is_rejected() -> None:
     with pytest.raises(ValueError, match="unknown route"):
         GatewayConfig.from_dict(
