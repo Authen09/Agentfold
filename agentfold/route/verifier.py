@@ -16,6 +16,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from agentfold.llm.pricing import cost_usd
+
 # A verifier maps (query, answer) -> Verdict.
 Verifier = Callable[[str, str], "Verdict"]
 
@@ -71,7 +73,6 @@ def make_llm_verifier(
 ) -> Verifier:
     """Self-check verifier: ask ``model`` YES/NO; count its tokens via ``client``."""
     def verify(query: str, answer: str) -> Verdict:
-        before = client.spent_usd
         resp = client.call(
             model=model, system=system,
             messages=[{"role": "user", "content":
@@ -79,7 +80,9 @@ def make_llm_verifier(
                        "Is the proposed answer correct and complete? Reply YES or NO."}],
             label=label,
         )
-        cost = client.spent_usd - before
+        # Price from THIS call's usage (not a spent_usd delta) so cost attribution
+        # stays correct when the client serves requests concurrently.
+        cost = cost_usd(model, resp.usage, getattr(client, "prices", None))
         text = resp.text.strip().lower()
         confident = text.startswith("yes")
         return Verdict(confident, f"llm:{text[:12]}", cost_usd=cost)
@@ -100,7 +103,6 @@ def make_scored_verifier(
     instead of the binary YES/NO verifier's fixed (over-eager) escalation.
     """
     def verify(query: str, answer: str) -> Verdict:
-        before = client.spent_usd
         resp = client.call(
             model=model, system=system,
             messages=[{"role": "user", "content":
@@ -108,7 +110,8 @@ def make_scored_verifier(
                        "Confidence (0-100) that the answer is correct:"}],
             label=label,
         )
-        cost = client.spent_usd - before
+        # Price from this call's usage (concurrency-correct), not a spent_usd delta.
+        cost = cost_usd(model, resp.usage, getattr(client, "prices", None))
         m = re.search(r"\d+(?:\.\d+)?", resp.text)
         score = max(0.0, min(100.0, float(m.group()))) if m else 0.0
         return Verdict(score >= threshold, f"score:{score:.0f}", cost_usd=cost, score=score)

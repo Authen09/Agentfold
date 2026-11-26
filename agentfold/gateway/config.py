@@ -156,6 +156,22 @@ class GatewayConfig:
             min_agreement = k.get("min_agreement")
             if min_agreement is not None and not 0.0 <= float(min_agreement) <= 1.0:
                 raise ValueError(f"key {key!r}: min_agreement must be in [0, 1]")
+            monitor_sample = float(k.get("monitor_sample", 0.1))
+            if not 0.0 <= monitor_sample <= 1.0:
+                raise ValueError(f"key {key!r}: monitor_sample must be in [0, 1]")
+            # A quality floor is useless unless its route measures agreement AND the
+            # key samples some traffic — refuse the silent no-op.
+            if min_agreement is not None:
+                if routes[route].agreement == "off":
+                    raise ValueError(
+                        f"key {key!r} sets min_agreement but route {route!r} has "
+                        "agreement='off'; a floor needs an agreement judge (heuristic/llm)"
+                    )
+                if monitor_sample <= 0.0:
+                    raise ValueError(
+                        f"key {key!r} sets min_agreement but monitor_sample is 0; "
+                        "the floor can never observe agreement"
+                    )
             keys[key] = KeyConfig(
                 key=key,
                 route=route,
@@ -164,7 +180,7 @@ class GatewayConfig:
                 on_cap=on_cap,
                 stream_passthrough=bool(k.get("stream_passthrough", False)),
                 min_agreement=float(min_agreement) if min_agreement is not None else None,
-                monitor_sample=float(k.get("monitor_sample", 0.1)),
+                monitor_sample=monitor_sample,
             )
 
         return cls(routes=routes, keys=keys, prices=prices)

@@ -133,6 +133,41 @@ def test_quality_floor_config_parsed_and_validated() -> None:
         )
 
 
+def test_floor_requires_agreement_judge_on() -> None:
+    # B2: a floor with agreement='off' is a silent no-op -> must be rejected.
+    with pytest.raises(ValueError, match="agreement"):
+        GatewayConfig.from_dict(
+            {
+                "routes": {
+                    "r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5",
+                          "agreement": "off"}
+                },
+                "keys": {"k": {"route": "r", "min_agreement": 0.9}},
+            }
+        )
+
+
+def test_floor_requires_nonzero_monitor_sample() -> None:
+    with pytest.raises(ValueError, match="monitor_sample is 0"):
+        GatewayConfig.from_dict(
+            {
+                "routes": {"r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5"}},
+                "keys": {"k": {"route": "r", "min_agreement": 0.9, "monitor_sample": 0.0}},
+            }
+        )
+
+
+def test_monitor_sample_range_validated() -> None:
+    # B3
+    with pytest.raises(ValueError, match="monitor_sample must be in"):
+        GatewayConfig.from_dict(
+            {
+                "routes": {"r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5"}},
+                "keys": {"k": {"route": "r", "monitor_sample": 1.5}},
+            }
+        )
+
+
 def test_unknown_route_on_key_is_rejected() -> None:
     with pytest.raises(ValueError, match="unknown route"):
         GatewayConfig.from_dict(
