@@ -59,6 +59,33 @@ def test_heuristic_saving_flagged_not_quality_checked() -> None:
     assert "⚠ not quality-checked" in format_html(s)
 
 
+def test_agreement_rate_and_headline() -> None:
+    rows = [
+        {"mode": "shadow", "tier": "full", "cost_usd": 0.01, "verifier": "binary",
+         "would_be_tier": "cheap", "would_be_cost_usd": 0.001, "would_be_saving_usd": 0.009,
+         "would_be_agree": True},
+        {"mode": "shadow", "tier": "full", "cost_usd": 0.01, "verifier": "binary",
+         "would_be_tier": "cheap", "would_be_cost_usd": 0.001, "would_be_saving_usd": 0.009,
+         "would_be_agree": False},
+    ]
+    s = summarize(rows)
+    assert s.agreement_judged == 2 and s.agreement_count == 1
+    assert abs(s.agreement_rate - 0.5) < 1e-9
+    text = format_text(s)
+    assert "QUALITY" in text and "agreement" in text
+    assert "agreement" in format_html(s).lower()
+
+
+def test_agreement_absent_reports_not_measured() -> None:
+    rows = [
+        {"mode": "shadow", "tier": "full", "cost_usd": 0.01, "verifier": "binary",
+         "would_be_tier": "cheap", "would_be_cost_usd": 0.001, "would_be_saving_usd": 0.009},
+    ]
+    s = summarize(rows)
+    assert s.agreement_judged == 0
+    assert "not measured" in format_text(s)
+
+
 def test_missing_verifier_treated_as_unchecked() -> None:
     rows = [
         {"mode": "shadow", "tier": "full", "cost_usd": 0.01,

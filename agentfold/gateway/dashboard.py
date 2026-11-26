@@ -43,6 +43,10 @@ class DashboardSummary:
     # Verifier modes seen among shadow rows, and whether the saving is quality-gated.
     shadow_verifiers: dict[str, int] = field(default_factory=dict)
     saving_quality_checked: bool = False
+    # Measured quality: cheap-vs-full agreement on shadow traffic.
+    agreement_judged: int = 0  # shadow rows that were judged
+    agreement_count: int = 0  # of those, how many agreed
+    agreement_rate: float = 0.0  # agree / judged (0 if none judged)
 
     def as_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -70,6 +74,7 @@ def summarize(rows: list[dict[str, Any]]) -> DashboardSummary:
     spend = 0.0
     s_full = s_would = s_saving = 0.0
     shadow_verifiers: dict[str, int] = {}
+    agree_judged = agree_count = 0
     for r in rows:
         mode = r.get("mode")
         tier = r.get("tier")
@@ -91,6 +96,10 @@ def summarize(rows: list[dict[str, Any]]) -> DashboardSummary:
             s_full += would + saving
             v = str(r.get("verifier", "unknown"))
             shadow_verifiers[v] = shadow_verifiers.get(v, 0) + 1
+            if "would_be_agree" in r and r["would_be_agree"] is not None:
+                agree_judged += 1
+                if r["would_be_agree"]:
+                    agree_count += 1
     # The saving is quality-gated only if EVERY shadow request used a verifier
     # that actually checks the cheap answer (binary/scored). A heuristic/off/
     # unknown verifier makes the saving cost-only.
@@ -111,6 +120,9 @@ def summarize(rows: list[dict[str, Any]]) -> DashboardSummary:
         shadow_saving_pct=(s_saving / s_full * 100.0) if s_full else 0.0,
         shadow_verifiers=shadow_verifiers,
         saving_quality_checked=quality_checked,
+        agreement_judged=agree_judged,
+        agreement_count=agree_count,
+        agreement_rate=(agree_count / agree_judged) if agree_judged else 0.0,
     )
 
 
@@ -132,6 +144,17 @@ def format_text(s: DashboardSummary) -> str:
             f"routed would-be: ${s.shadow_would_be_usd:.6f}",
             f"SAVING:          ${s.shadow_saving_usd:.6f}  ({s.shadow_saving_pct:.1f}%)",
         ]
+        if s.agreement_judged:
+            out.append(
+                f"QUALITY:         {s.agreement_rate * 100:.1f}% cheap-vs-full agreement "
+                f"(judged {s.agreement_judged}/{s.n_shadow})"
+            )
+            out.append(
+                f"  -> headline: {s.shadow_saving_pct:.0f}% cheaper at "
+                f"{s.agreement_rate * 100:.0f}% agreement with the full model, on this traffic."
+            )
+        else:
+            out.append("QUALITY:         not measured (agreement judge off)")
         if not s.saving_quality_checked:
             out.append(
                 "⚠ NOT quality-checked: this saving used a verifier that does not "
@@ -152,9 +175,16 @@ def format_html(s: DashboardSummary) -> str:
             else " <span style='color:#b00'>⚠ not quality-checked "
             "(heuristic/off verifier — cost only)</span>"
         )
+        quality_row = (
+            f"<tr><td>Quality (cheap-vs-full agreement)</td><td><b>"
+            f"{s.agreement_rate * 100:.1f}%</b> "
+            f"(judged {s.agreement_judged}/{s.n_shadow})</td></tr>"
+            if s.agreement_judged
+            else "<tr><td>Quality</td><td>not measured (agreement judge off)</td></tr>"
+        )
         saving_block = (
             f"<tr><td>Would-be saving (shadow)</td><td><b>${s.shadow_saving_usd:.4f} "
-            f"({s.shadow_saving_pct:.1f}%)</b>{warn}</td></tr>"
+            f"({s.shadow_saving_pct:.1f}%)</b>{warn}</td></tr>\n{quality_row}"
         )
     else:
         saving_block = "<tr><td>Saving</td><td>run shadow mode to measure</td></tr>"

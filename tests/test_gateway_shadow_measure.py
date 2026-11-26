@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from agentfold.gateway.agreement import make_heuristic_agreement
 from agentfold.gateway.shadow_measure import load_prompts, measure
 from agentfold.llm.client import BudgetedClient
 from agentfold.llm.fake import FakeLLM
@@ -33,6 +34,16 @@ def test_measure_reports_positive_saving_when_cheap_accepted(tmp_path) -> None:
     assert all(r["would_be_tier"] == "cheap" for r in rows)
     # Rows carry costs only, never prompt content.
     assert "content" not in rows[0] and "prompt" not in rows[0]
+
+
+def test_measure_reports_agreement(tmp_path) -> None:
+    summary, rows = measure(
+        _client(tmp_path), _prompts(), cheap_model=CHEAP, full_model=FULL,
+        verifier=make_heuristic_verifier(), agreement=make_heuristic_agreement(),
+    )
+    assert summary.agreement_judged == 3
+    assert 0.0 <= summary.agreement_rate <= 1.0
+    assert all("would_be_agree" in r for r in rows)
 
 
 def test_measure_all_escalate_when_verifier_unsure(tmp_path) -> None:

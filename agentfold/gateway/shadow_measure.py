@@ -25,6 +25,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from agentfold.gateway.agreement import (
+    Agreement,
+    make_heuristic_agreement,
+    make_llm_agreement,
+)
 from agentfold.gateway.route_call import route_call
 from agentfold.gateway.translate import openai_to_internal
 from agentfold.llm.types import BudgetExceeded, Message
@@ -50,6 +55,8 @@ class ShadowSummary:
     escalation_rate: float  # fraction of prompts that would escalate to full
     actual_spend_usd: float  # what this shadow run actually spent (cheap+verify+full)
     stopped_early: bool = False  # True if the budget backstop halted the run partway
+    agreement_judged: int = 0  # prompts whose cheap-vs-full agreement was judged
+    agreement_rate: float = 0.0  # of those, fraction where cheap agreed with full
 
     def as_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -97,6 +104,7 @@ def measure(
     cheap_model: str,
     full_model: str,
     verifier: Verifier,
+    agreement: Agreement | None = None,
 ) -> tuple[ShadowSummary, list[dict[str, Any]]]:
     """Run every prompt in shadow mode; return the aggregate summary + per-row data.
 
@@ -105,6 +113,7 @@ def measure(
     """
     full_sum = would_sum = spend = 0.0
     escalations = 0
+    agree_judged = agree_count = 0
     stopped_early = False
     rows: list[dict[str, Any]] = []
     for i, item in enumerate(prompts):
@@ -115,12 +124,17 @@ def measure(
                 # Tool requests are not routable (no final answer to verify) ->
                 # measured as passthrough to full = zero saving, never overstated.
                 client, system=system, messages=messages, has_tools=has_tools,
-                mode="shadow", cheap_model=cheap_model, full_model=full_model, verifier=verifier,
+                mode="shadow", cheap_model=cheap_model, full_model=full_model,
+                verifier=verifier, agreement=agreement,
             )
         except BudgetExceeded:
             # Spend backstop hit: keep every row measured so far, stop cleanly.
             stopped_early = True
             break
+        if r.would_be_agree is not None:
+            agree_judged += 1
+            if r.would_be_agree:
+                agree_count += 1
         would_be = r.would_be_cost_usd or 0.0
         saving = r.would_be_saving_usd or 0.0
         full_cost = would_be + saving  # shadow records saving = full - would_be
@@ -136,6 +150,7 @@ def measure(
                 "would_be_usd": round(would_be, 8),
                 "full_usd": round(full_cost, 8),
                 "saving_usd": round(saving, 8),
+                "would_be_agree": r.would_be_agree,
             }
         )
     n = len(rows)  # prompts actually processed (may be < len(prompts) if stopped early)
@@ -150,6 +165,8 @@ def measure(
             escalation_rate=(escalations / n) if n else 0.0,
             actual_spend_usd=spend,
             stopped_early=stopped_early,
+            agreement_judged=agree_judged,
+            agreement_rate=(agree_count / agree_judged) if agree_judged else 0.0,
         ),
         rows,
     )
@@ -164,7 +181,15 @@ def _format(summary: ShadowSummary, *, cheap: str, full: str, verifier: str) -> 
         f"always-full cost:   ${s.always_full_usd:.6f}   (today's bill for these prompts)\n"
         f"routed (would-be):  ${s.would_be_usd:.6f}   (active routing)\n"
         f"would-be SAVING:    ${s.saving_usd:.6f}   ({s.saving_pct:.1f}% of always-full)\n"
-        f"escalation rate:    {s.escalation_rate * 100:.1f}%  (prompts that would go to full)\n"
+        + (
+            f"QUALITY (agree):    {s.agreement_rate * 100:.1f}%  cheap-vs-full agreement "
+            f"(judged {s.agreement_judged}/{s.n})\n"
+            f"  -> headline: {s.saving_pct:.0f}% cheaper at {s.agreement_rate * 100:.0f}% "
+            f"agreement with the full model, on these prompts.\n"
+            if s.agreement_judged
+            else "QUALITY (agree):    not measured (agreement off)\n"
+        )
+        + f"escalation rate:    {s.escalation_rate * 100:.1f}%  (prompts that would go to full)\n"
         f"actual shadow spend:${s.actual_spend_usd:.6f}  (cheap+verify+full this run)\n"
         + ("** STOPPED EARLY: AGENTFOLD_MAX_USD backstop hit; results are partial. **\n"
            if s.stopped_early else "")
@@ -184,6 +209,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--verifier", default="binary", choices=["heuristic", "binary", "scored", "off"]
     )
+    ap.add_argument(
+        "--agreement", default="heuristic", choices=["off", "heuristic", "llm"],
+        help="quality judge: cheap-vs-full agreement (heuristic=free, llm=metered)",
+    )
     ap.add_argument("--limit", type=int, default=0, help="only the first N prompts")
     ap.add_argument("--out", default="", help="write per-row results JSONL (no prompt content)")
     args = ap.parse_args(argv)
@@ -198,9 +227,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.limit:
         prompts = prompts[: args.limit]
     verifier = build_verifier(args.verifier, client, args.cheap)
+    if args.agreement == "off":
+        agreement: Agreement | None = None
+    elif args.agreement == "llm":
+        agreement = make_llm_agreement(client, args.cheap, label="gateway:agree")
+    else:
+        agreement = make_heuristic_agreement()
 
     summary, rows = measure(
-        client, prompts, cheap_model=args.cheap, full_model=args.full, verifier=verifier
+        client, prompts, cheap_model=args.cheap, full_model=args.full,
+        verifier=verifier, agreement=agreement,
     )
     print(_format(summary, cheap=args.cheap, full=args.full, verifier=args.verifier))
     if args.out:

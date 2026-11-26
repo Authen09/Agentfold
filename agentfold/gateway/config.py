@@ -18,6 +18,8 @@ from agentfold.llm.pricing import ModelPrice
 
 # Verifier modes understood by the app (built in app.py against the route).
 VERIFIER_MODES = {"heuristic", "binary", "scored", "off"}
+# Agreement judges for shadow-mode quality measurement (cheap-vs-full).
+AGREEMENT_MODES = {"off", "heuristic", "llm"}
 
 DEFAULT_PROVIDER = "anthropic"
 
@@ -53,6 +55,9 @@ class RouteConfig:
     # system / RAG context); adds a small cache-write premium on non-repeated
     # prompts, so it is opt-in (default off).
     cache: bool = False
+    # Shadow-mode quality measurement: judge cheap-vs-full agreement. "heuristic"
+    # (free, conservative) by default; "llm" (metered, accurate); "off".
+    agreement: str = "heuristic"
 
 
 @dataclass
@@ -99,6 +104,12 @@ class GatewayConfig:
                     f"route {name!r}: unknown verifier {verifier!r} "
                     f"(expected one of {sorted(VERIFIER_MODES)})"
                 )
+            agreement = r.get("agreement", "heuristic")
+            if agreement not in AGREEMENT_MODES:
+                raise ValueError(
+                    f"route {name!r}: unknown agreement {agreement!r} "
+                    f"(expected one of {sorted(AGREEMENT_MODES)})"
+                )
             cheap_provider, cheap_model = _split_provider(r["cheap"])
             full_provider, full_model = _split_provider(r["full"])
             routes[name] = RouteConfig(
@@ -109,6 +120,7 @@ class GatewayConfig:
                 cheap_provider=cheap_provider,
                 full_provider=full_provider,
                 cache=bool(r.get("cache", False)),
+                agreement=agreement,
             )
 
         prices: dict[str, ModelPrice] = {}

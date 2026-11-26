@@ -23,6 +23,11 @@ from fastapi import FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from agentfold.gateway.agreement import (
+    Agreement,
+    make_heuristic_agreement,
+    make_llm_agreement,
+)
 from agentfold.gateway.budget_store import BudgetStore, InMemoryBudgetStore
 from agentfold.gateway.config import GatewayConfig, RouteConfig
 from agentfold.gateway.route_call import BudgetRejected, route_call
@@ -67,6 +72,18 @@ def _build_verifier(route: RouteConfig, client: Any) -> Verifier:
     raise ValueError(f"unknown verifier mode {mode!r}")  # pragma: no cover - config validates
 
 
+def _build_agreement(route: RouteConfig, client: Any) -> Agreement | None:
+    """Agreement judge for shadow quality measurement, or None if off."""
+    mode = route.agreement
+    if mode == "off":
+        return None
+    if mode == "heuristic":
+        return make_heuristic_agreement()
+    if mode == "llm":
+        return make_llm_agreement(client, route.cheap_model, label="gateway:agree")
+    raise ValueError(f"unknown agreement mode {mode!r}")  # pragma: no cover - config validates
+
+
 def _error(message: str, status: int, err_type: str) -> JSONResponse:
     return JSONResponse({"error": {"message": message, "type": err_type}}, status_code=status)
 
@@ -93,6 +110,8 @@ def event_row(key: str, route: str, verifier: str, result: Any) -> dict[str, Any
         row["would_be_tier"] = result.would_be_tier
         row["would_be_cost_usd"] = round(result.would_be_cost_usd or 0.0, 8)
         row["would_be_saving_usd"] = round(result.would_be_saving_usd, 8)
+        if result.would_be_agree is not None:
+            row["would_be_agree"] = result.would_be_agree
     return row
 
 
@@ -174,6 +193,8 @@ def create_app(
         include_usage = bool((body.get("stream_options") or {}).get("include_usage"))
         force_full = stream and keycfg.stream_passthrough
         verifier = _build_verifier(route, client)
+        # Agreement (quality) is only measurable in shadow, where both tiers run.
+        agreement = _build_agreement(route, client) if keycfg.mode == "shadow" else None
         exhausted = store.exhausted(key, keycfg.monthly_cap_usd)
         suffix = key[-4:]
         try:
@@ -196,6 +217,7 @@ def create_app(
                 tool_choice=tool_choice,
                 force_full=force_full,
                 cache=route.cache,
+                agreement=agreement,
                 on_event=_event_logger(suffix),
             )
         except BudgetRejected as exc:

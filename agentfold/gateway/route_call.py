@@ -51,6 +51,8 @@ class RouteCallResult:
     would_be_tier: str | None = None
     would_be_cost_usd: float | None = None
     would_be_saving_usd: float | None = None  # full_cost - would_be_cost (vs always-full)
+    # Shadow quality signal: did the cheap answer agree with full? (None = not judged)
+    would_be_agree: bool | None = None
 
 
 def _last_user(messages: list[Message]) -> str:
@@ -104,6 +106,7 @@ def route_call(
     tool_choice: Any = None,
     force_full: bool = False,
     cache: bool = False,
+    agreement: Any = None,
     on_event: EventHook | None = None,
 ) -> RouteCallResult:
     q = question if question is not None else _last_user(messages)
@@ -177,7 +180,18 @@ def route_call(
         total = cheap_cost + verify_cost + full_cost
         would_be_cost = cheap_cost + verify_cost + (full_cost if would_escalate else 0.0)
         saving = full_cost - would_be_cost
-        emit("shadow", {"would_be_tier": would_be_tier, "would_be_saving_usd": saving})
+        # QUALITY signal: with both answers in hand, judge whether routing to cheap
+        # would have matched full. The judge's cost (if any) is shadow overhead ->
+        # added to actual spend, not to the would-be (active) projection.
+        agree: bool | None = None
+        if agreement is not None:
+            verdict = agreement(q, cheap_resp.text, full_resp.text)
+            agree = bool(verdict.agree)
+            total += float(getattr(verdict, "cost_usd", 0.0) or 0.0)
+        emit(
+            "shadow",
+            {"would_be_tier": would_be_tier, "would_be_saving_usd": saving, "agree": agree},
+        )
         return RouteCallResult(
             response=full_resp, tier="full", escalated=False, mode="shadow",
             reason=f"shadow:{vreason}", cost_usd=total,
@@ -187,6 +201,7 @@ def route_call(
             # been accepted; <= 0 when the cascade would have escalated anyway
             # (it then pays cheap+verify ON TOP of full). Never overstated.
             would_be_saving_usd=saving,
+            would_be_agree=agree,
         )
 
     # 5b. Active mode: accept cheap if confident, else escalate to full.

@@ -135,9 +135,10 @@ def test_events_log_written_with_routing_outcome(tmp_path) -> None:
     assert active["key"].startswith("…")  # key redacted, not stored in full
     assert active["verifier"] == "heuristic"  # recorded so the dashboard can judge the saving
     assert "cost_usd" in active and "content" not in json.dumps(active)
-    # shadow row carries the would-be saving for the dashboard.
+    # shadow row carries the would-be saving + the measured quality (agreement).
     assert shadow["mode"] == "shadow"
     assert "would_be_saving_usd" in shadow
+    assert "would_be_agree" in shadow  # heuristic agreement judged in shadow by default
 
 
 def test_malformed_messages_is_400_not_500(tmp_path) -> None:

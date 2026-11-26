@@ -77,6 +77,36 @@ def test_cross_provider_route_parsing_and_prices() -> None:
     assert cfg.prices["gpt-x"].cache_read == 1.0
 
 
+def test_agreement_mode_parsed_and_validated() -> None:
+    cfg = GatewayConfig.from_dict(
+        {
+            "routes": {
+                "r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5", "agreement": "llm"}
+            },
+            "keys": {"k": {"route": "r"}},
+        }
+    )
+    assert cfg.routes["r"].agreement == "llm"
+    # default is heuristic
+    cfg2 = GatewayConfig.from_dict(
+        {
+            "routes": {"r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5"}},
+            "keys": {"k": {"route": "r"}},
+        }
+    )
+    assert cfg2.routes["r"].agreement == "heuristic"
+    with pytest.raises(ValueError, match="unknown agreement"):
+        GatewayConfig.from_dict(
+            {
+                "routes": {
+                    "r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5",
+                          "agreement": "bogus"}
+                },
+                "keys": {"k": {"route": "r"}},
+            }
+        )
+
+
 def test_unknown_route_on_key_is_rejected() -> None:
     with pytest.raises(ValueError, match="unknown route"):
         GatewayConfig.from_dict(

@@ -196,6 +196,32 @@ def test_on_event_fires_accepted_and_escalated(tmp_path) -> None:
     assert ev_esc == ["escalated"]
 
 
+def test_shadow_measures_agreement(tmp_path) -> None:
+    from agentfold.gateway.agreement import AgreementVerdict
+
+    res = route_call(
+        _client(tmp_path), system=None, messages=MSGS, has_tools=False, mode="shadow",
+        cheap_model=CHEAP, full_model=FULL, verifier=_confident,
+        agreement=lambda q, c, f: AgreementVerdict(True, "stub"),
+    )
+    assert res.would_be_agree is True
+
+    res2 = route_call(
+        _client(tmp_path), system=None, messages=MSGS, has_tools=False, mode="shadow",
+        cheap_model=CHEAP, full_model=FULL, verifier=_confident,
+        agreement=lambda q, c, f: AgreementVerdict(False, "stub"),
+    )
+    assert res2.would_be_agree is False
+
+
+def test_shadow_without_agreement_leaves_agree_none(tmp_path) -> None:
+    res = route_call(
+        _client(tmp_path), system=None, messages=MSGS, has_tools=False, mode="shadow",
+        cheap_model=CHEAP, full_model=FULL, verifier=_confident,
+    )
+    assert res.would_be_agree is None
+
+
 def test_cache_flag_forwarded_to_calls(tmp_path) -> None:
     from agentfold.llm.types import LLMResponse, Usage
 
