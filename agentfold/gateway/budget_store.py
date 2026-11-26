@@ -13,7 +13,9 @@ processes can drop in later (design §4, G4) without touching the app.
 
 from __future__ import annotations
 
+import sqlite3
 import threading
+from pathlib import Path
 from typing import Protocol
 
 
@@ -59,3 +61,55 @@ class InMemoryBudgetStore:
 
     def reset(self, key: str) -> None:
         self._spent.pop(key, None)
+
+
+class SqliteBudgetStore:
+    """Per-key spend persisted to SQLite, so caps survive restarts and are shared
+    across processes/workers pointing at the same file. Same contract as the
+    in-memory store. A single connection (check_same_thread=False) guarded by a
+    lock keeps the thread-pool's writes serialized and consistent."""
+
+    def __init__(self, path: str | Path) -> None:
+        self._path = str(path)
+        parent = Path(self._path).parent
+        if str(parent):
+            parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(self._path, check_same_thread=False)
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS spend (key TEXT PRIMARY KEY, usd REAL NOT NULL)"
+        )
+        self._conn.commit()
+
+    def spent(self, key: str) -> float:
+        with self._lock:
+            row = self._conn.execute("SELECT usd FROM spend WHERE key = ?", (key,)).fetchone()
+        return float(row[0]) if row else 0.0
+
+    def add(self, key: str, usd: float) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO spend(key, usd) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET usd = usd + excluded.usd",
+                (key, usd),
+            )
+            self._conn.commit()
+
+    def remaining(self, key: str, cap: float | None) -> float:
+        if cap is None:
+            return float("inf")
+        return max(0.0, cap - self.spent(key))
+
+    def exhausted(self, key: str, cap: float | None) -> bool:
+        if cap is None:
+            return False
+        return self.spent(key) >= cap
+
+    def reset(self, key: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM spend WHERE key = ?", (key,))
+            self._conn.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()

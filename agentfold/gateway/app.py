@@ -107,6 +107,7 @@ def event_row(key: str, route: str, verifier: str, result: Any) -> dict[str, Any
         "tier": result.tier,
         "escalated": result.escalated,
         "reason": result.reason,
+        "status": 200,
         "cost_usd": round(result.cost_usd, 8),
     }
     if result.monitored_agree is not None:
@@ -165,6 +166,28 @@ def create_app(
         except OSError:  # a logging failure must never break the request
             logger.exception("failed to write gateway event log")
 
+    def _write_error(key: str, route: str | None, status: int, err_type: str) -> None:
+        """Log a failed/rejected request so the dashboard sees errors, not only
+        successes. No prompt content; key redacted."""
+        if events_path is None:
+            return
+        row = {
+            "ts": datetime.now(UTC).isoformat(),
+            "key": f"…{key[-4:]}" if key else "",
+            "route": route,
+            "mode": "error",
+            "tier": "error",
+            "status": status,
+            "error_type": err_type,
+            "cost_usd": 0.0,
+        }
+        try:
+            line = json.dumps(row) + "\n"
+            with events_lock, events_path.open("a", encoding="utf-8") as fh:
+                fh.write(line)
+        except OSError:
+            logger.exception("failed to write gateway error event")
+
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
@@ -181,24 +204,29 @@ def create_app(
     async def chat_completions(request: Request) -> Response:
         key = _bearer(request)
         keycfg = config.keys.get(key)
+
+        def fail(msg: str, status: int, etype: str) -> JSONResponse:
+            _write_error(key, keycfg.route if keycfg else None, status, etype)
+            return _error(msg, status, etype)
+
         if keycfg is None:
-            return _error("invalid API key", 401, "authentication_error")
+            return fail("invalid API key", 401, "authentication_error")
 
         try:
             body = await request.json()
         except Exception:  # noqa: BLE001
-            return _error("request body is not valid JSON", 400, "invalid_request_error")
+            return fail("request body is not valid JSON", 400, "invalid_request_error")
 
         try:
             system, messages, has_tools, alias, stream = openai_to_internal(body)
         except (ValueError, TypeError, AttributeError) as exc:
-            return _error(str(exc), 400, "invalid_request_error")
+            return fail(str(exc), 400, "invalid_request_error")
         if not messages:
-            return _error("'messages' must be a non-empty list", 400, "invalid_request_error")
+            return fail("'messages' must be a non-empty list", 400, "invalid_request_error")
 
         route = config.routes.get(keycfg.route)
         if route is None:  # pragma: no cover - config validates key->route at load
-            return _error(f"route {keycfg.route!r} is not configured", 500, "config_error")
+            return fail(f"route {keycfg.route!r} is not configured", 500, "config_error")
 
         tools = extract_tools(body)
         tool_choice = extract_tool_choice(body)
@@ -249,12 +277,12 @@ def create_app(
             )
         except BudgetRejected as exc:
             logger.warning("gateway reject key=…%s reason=budget-cap", suffix)
-            return _error(str(exc), 402, "budget_exceeded")
+            return fail(str(exc), 402, "budget_exceeded")
         except BudgetExceeded:
             # The global spend backstop (AGENTFOLD_MAX_USD) tripped. Never a raw
             # 500: return a clean, retryable error without leaking spend figures.
             logger.error("gateway 503 key=…%s reason=global-backstop", suffix)
-            return _error(
+            return fail(
                 "gateway spend backstop reached; please retry later",
                 503, "service_unavailable",
             )
@@ -267,11 +295,11 @@ def create_app(
             status = getattr(exc, "status_code", None)
             if isinstance(status, int) and 400 <= status < 500:
                 logger.warning("gateway %d key=…%s upstream rejected request", status, suffix)
-                return _error(
+                return fail(
                     "the upstream model rejected the request", status, "invalid_request_error"
                 )
             logger.exception("gateway 502 key=…%s upstream/provider error", suffix)
-            return _error("upstream provider error", 502, "upstream_error")
+            return fail("upstream provider error", 502, "upstream_error")
 
         store.add(key, result.cost_usd)
         # Feed the quality controller so it can tighten/relax routing over time.

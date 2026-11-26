@@ -51,6 +51,7 @@ class DashboardSummary:
     active_monitored: int = 0  # active requests sampled for agreement
     active_agreement_rate: float = 0.0  # agree / monitored (live quality in active)
     floor_forced: int = 0  # requests sent to full by the quality-floor controller
+    n_errors: int = 0  # failed/rejected requests (4xx/5xx) logged as error events
 
     def as_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -79,10 +80,13 @@ def summarize(rows: list[dict[str, Any]]) -> DashboardSummary:
     s_full = s_would = s_saving = 0.0
     shadow_verifiers: dict[str, int] = {}
     agree_judged = agree_count = 0
-    act_mon = act_agree = floor_forced = 0
+    act_mon = act_agree = floor_forced = n_errors = 0
     for r in rows:
         mode = r.get("mode")
         tier = r.get("tier")
+        if mode == "error" or (isinstance(r.get("status"), int) and r["status"] >= 400):
+            n_errors += 1
+            continue  # errors don't count toward tier/spend/saving aggregates
         spend += float(r.get("cost_usd", 0.0) or 0.0)
         if tier == "cheap":
             cheap += 1
@@ -137,13 +141,14 @@ def summarize(rows: list[dict[str, Any]]) -> DashboardSummary:
         active_monitored=act_mon,
         active_agreement_rate=(act_agree / act_mon) if act_mon else 0.0,
         floor_forced=floor_forced,
+        n_errors=n_errors,
     )
 
 
 def format_text(s: DashboardSummary) -> str:
     out = [
         "\n=== agentfold gateway — savings dashboard ===",
-        f"requests:        {s.n}  (active {s.n_active}, shadow {s.n_shadow})",
+        f"requests:        {s.n}  (active {s.n_active}, shadow {s.n_shadow}, errors {s.n_errors})",
         f"tier split:      cheap {s.cheap_count} / full {s.full_count}",
         f"actual spend:    ${s.actual_spend_usd:.6f}",
     ]

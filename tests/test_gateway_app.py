@@ -179,6 +179,29 @@ def test_active_quality_floor_monitors_agreement(tmp_path) -> None:
     assert all("monitored_agree" in r for r in rows)
 
 
+def test_errors_are_logged_as_events(tmp_path) -> None:
+    import json
+
+    events = tmp_path / "e.jsonl"
+    budgeted = BudgetedClient(FakeLLM(), log_path=tmp_path / "g.jsonl", max_usd=100.0)
+    tc = TestClient(create_app(_config(), budgeted, events_log=events))
+    # unknown key -> 401, should be logged as an error event
+    tc.post("/v1/chat/completions", headers={"Authorization": "Bearer nope"}, json=_body())
+    # malformed -> 400
+    tc.post(
+        "/v1/chat/completions", headers={"Authorization": f"Bearer {ACTIVE_KEY}"},
+        json={"model": "agentfold-auto", "messages": ["bad"]},
+    )
+    rows = [json.loads(line) for line in events.read_text().splitlines() if line.strip()]
+    errors = [r for r in rows if r.get("mode") == "error"]
+    assert len(errors) == 2
+    assert {e["status"] for e in errors} == {401, 400}
+    assert all("content" not in json.dumps(e) for e in errors)
+
+    from agentfold.gateway.dashboard import summarize
+    assert summarize(rows).n_errors == 2
+
+
 def test_malformed_messages_is_400_not_500(tmp_path) -> None:
     r = _client(tmp_path).post(
         "/v1/chat/completions",
