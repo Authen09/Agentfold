@@ -118,6 +118,74 @@ def test_missing_auth_is_401(tmp_path) -> None:
     assert r.status_code == 401
 
 
+def test_malformed_messages_is_400_not_500(tmp_path) -> None:
+    r = _client(tmp_path).post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {ACTIVE_KEY}"},
+        json={"model": "agentfold-auto", "messages": ["not an object"]},
+    )
+    assert r.status_code == 400
+
+
+def test_provider_error_is_502_not_500(tmp_path) -> None:
+    class _Boom:
+        def complete(self, **_kwargs):
+            raise RuntimeError("provider down")
+
+    budgeted = BudgetedClient(_Boom(), log_path=tmp_path / "g.jsonl", max_usd=100.0)
+    tc = TestClient(create_app(_config(), budgeted))
+    r = tc.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {ACTIVE_KEY}"},
+        json=_body(),
+    )
+    assert r.status_code == 502
+    # The upstream exception text is not leaked to the caller.
+    assert "provider down" not in r.text
+
+
+def test_global_backstop_is_503_not_500(tmp_path) -> None:
+    # A minuscule global cap trips BudgetExceeded on the first completed call.
+    budgeted = BudgetedClient(FakeLLM(), log_path=tmp_path / "g.jsonl", max_usd=1e-6)
+    tc = TestClient(create_app(_config(), budgeted))
+    r = tc.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {ACTIVE_KEY}"},
+        json=_body(),
+    )
+    assert r.status_code == 503
+
+
+def test_per_key_cap_rejects_second_request(tmp_path) -> None:
+    cfg = GatewayConfig.from_dict(
+        {
+            "routes": {
+                "agentfold-auto": {
+                    "cheap": "claude-haiku-5-5",
+                    "full": "claude-sonnet-5-5",
+                    "verifier": "heuristic",
+                }
+            },
+            # Tiny cap + reject: the first request fits, the second is over.
+            "keys": {
+                "sk-capped": {
+                    "mode": "active",
+                    "route": "agentfold-auto",
+                    "monthly_cap_usd": 1e-5,
+                    "on_cap": "reject",
+                }
+            },
+        }
+    )
+    budgeted = BudgetedClient(FakeLLM(), log_path=tmp_path / "g.jsonl", max_usd=100.0)
+    tc = TestClient(create_app(cfg, budgeted))
+    hdr = {"Authorization": "Bearer sk-capped"}
+    r1 = tc.post("/v1/chat/completions", headers=hdr, json=_body())
+    assert r1.status_code == 200  # first request fits (cap overshoot by one allowed)
+    r2 = tc.post("/v1/chat/completions", headers=hdr, json=_body())
+    assert r2.status_code == 402  # now over cap -> rejected
+
+
 def test_streaming_requested_is_rejected_in_g0(tmp_path) -> None:
     body = _body()
     body["stream"] = True

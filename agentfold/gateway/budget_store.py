@@ -13,6 +13,7 @@ processes can drop in later (design §4, G4) without touching the app.
 
 from __future__ import annotations
 
+import threading
 from typing import Protocol
 
 
@@ -35,12 +36,16 @@ class InMemoryBudgetStore:
 
     def __init__(self) -> None:
         self._spent: dict[str, float] = {}
+        self._lock = threading.Lock()
 
     def spent(self, key: str) -> float:
         return self._spent.get(key, 0.0)
 
     def add(self, key: str, usd: float) -> None:
-        self._spent[key] = self._spent.get(key, 0.0) + usd
+        # Read-modify-write under a lock: the app serves requests from a thread
+        # pool, so an unlocked ``+=`` would lose concurrent updates to one key.
+        with self._lock:
+            self._spent[key] = self._spent.get(key, 0.0) + usd
 
     def remaining(self, key: str, cap: float | None) -> float:
         if cap is None:

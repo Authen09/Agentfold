@@ -67,6 +67,20 @@ def test_openai_to_internal_detects_tool_role() -> None:
     assert has_tools is True
 
 
+def test_openai_to_internal_rejects_non_dict_message() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="each message"):
+        openai_to_internal({"model": "m", "messages": ["oops"]})
+
+
+def test_openai_to_internal_rejects_non_list_messages() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="must be a list"):
+        openai_to_internal({"model": "m", "messages": "oops"})
+
+
 def test_internal_to_openai_shape_and_usage() -> None:
     resp = LLMResponse(
         text="forty-two",

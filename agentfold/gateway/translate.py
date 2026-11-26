@@ -50,12 +50,18 @@ def openai_to_internal(
       - ``model_alias``: the ``model`` field (a gateway route alias);
       - ``stream``: whether the client asked for a streamed response.
     """
+    if not isinstance(body, dict):
+        raise ValueError("request body must be a JSON object")
     raw_messages = body.get("messages") or []
+    if not isinstance(raw_messages, list):
+        raise ValueError("'messages' must be a list")
     system_parts: list[str] = []
     turns: list[Message] = []
     has_tool_turn = False
 
     for msg in raw_messages:
+        if not isinstance(msg, dict):
+            raise ValueError("each message must be an object with 'role' and 'content'")
         role = str(msg.get("role", "user")).lower().strip()
         text = _flatten_content(msg.get("content"))
         if role in _TOOL_ROLES:

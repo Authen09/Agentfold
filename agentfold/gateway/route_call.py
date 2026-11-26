@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from agentfold.llm.pricing import cost_usd
 from agentfold.llm.types import LLMResponse, Message
 from agentfold.route.verifier import Verifier
 
@@ -62,10 +63,17 @@ def _call(
     messages: list[Message],
     label: str,
 ) -> tuple[LLMResponse, float]:
-    """One metered call; returns (response, incremental USD spent)."""
-    before = client.spent_usd
+    """One metered call; returns (response, this call's USD cost).
+
+    The cost is priced directly from THIS response's usage (via the same price
+    table the client uses), not inferred from the client's cumulative
+    ``spent_usd``. That keeps per-request cost attribution correct even when the
+    shared client serves several requests concurrently — diffing shared mutable
+    state would mis-attribute cost across interleaved calls.
+    """
     resp = client.call(model=model, system=system, messages=messages, label=label)
-    return resp, client.spent_usd - before
+    cost = cost_usd(model, resp.usage, getattr(client, "prices", None))
+    return resp, cost
 
 
 def route_call(

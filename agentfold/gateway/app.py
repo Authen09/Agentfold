@@ -15,12 +15,14 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from agentfold.gateway.budget_store import BudgetStore, InMemoryBudgetStore
 from agentfold.gateway.config import GatewayConfig, RouteConfig
 from agentfold.gateway.route_call import BudgetRejected, route_call
 from agentfold.gateway.translate import internal_to_openai, openai_to_internal
+from agentfold.llm.types import BudgetExceeded
 from agentfold.route.verifier import (
     Verdict,
     Verifier,
@@ -67,6 +69,14 @@ def create_app(
     ``client`` is a ``BudgetedClient`` (the single metering/logging choke point;
     FakeLLM-backed in tests, Anthropic live). ``budget_store`` tracks per-key
     spend (in-memory by default).
+
+    Operator notes:
+      - The client's global ``AGENTFOLD_MAX_USD`` is a *process-wide safety
+        backstop*, not a tenant limit. For a long-running server set it high (or
+        very high) and rely on per-key ``monthly_cap_usd`` for real limits —
+        otherwise the whole gateway returns 503 once cumulative spend hits it.
+      - A ``shadow``-mode key costs ~2-3x an ``active`` one (it runs
+        cheap+verify+full every call), so size a shadow key's cap accordingly.
     """
     app = FastAPI(title="agentfold gateway", version="0")
     store: BudgetStore = budget_store or InMemoryBudgetStore()
@@ -95,7 +105,10 @@ def create_app(
         except Exception:  # noqa: BLE001
             return _error("request body is not valid JSON", 400, "invalid_request_error")
 
-        system, messages, has_tools, alias, stream = openai_to_internal(body)
+        try:
+            system, messages, has_tools, alias, stream = openai_to_internal(body)
+        except (ValueError, TypeError, AttributeError) as exc:
+            return _error(str(exc), 400, "invalid_request_error")
         if not messages:
             return _error("'messages' must be a non-empty list", 400, "invalid_request_error")
         if stream:
@@ -111,7 +124,11 @@ def create_app(
         verifier = _build_verifier(route, client)
         exhausted = store.exhausted(key, keycfg.monthly_cap_usd)
         try:
-            result = route_call(
+            # Offload the blocking cascade (provider network I/O) to a worker
+            # thread so one in-flight request does not stall the event loop —
+            # the gateway must serve concurrent calls.
+            result = await run_in_threadpool(
+                route_call,
                 client,
                 system=system,
                 messages=messages,
@@ -125,6 +142,16 @@ def create_app(
             )
         except BudgetRejected as exc:
             return _error(str(exc), 402, "budget_exceeded")
+        except BudgetExceeded:
+            # The global spend backstop (AGENTFOLD_MAX_USD) tripped. Never a raw
+            # 500: return a clean, retryable error without leaking spend figures.
+            return _error(
+                "gateway spend backstop reached; please retry later",
+                503, "service_unavailable",
+            )
+        except Exception:  # noqa: BLE001 - correctness-first: never 500 / leak internals
+            # A provider/upstream failure must not corrupt or expose the request.
+            return _error("upstream provider error", 502, "upstream_error")
 
         store.add(key, result.cost_usd)
         payload = internal_to_openai(result.response, model=alias)
