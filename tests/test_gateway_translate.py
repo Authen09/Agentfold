@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from agentfold.gateway.translate import internal_to_openai, openai_to_internal
+from agentfold.gateway.translate import (
+    extract_tools,
+    internal_to_openai,
+    openai_to_internal,
+)
 from agentfold.llm.types import LLMResponse, Usage
 
 
@@ -107,3 +111,31 @@ def test_internal_to_openai_autogenerates_id_and_created() -> None:
     out = internal_to_openai(resp, model="m")
     assert out["id"].startswith("chatcmpl-")
     assert isinstance(out["created"], int) and out["created"] > 0
+
+
+def test_internal_to_openai_carries_tool_calls() -> None:
+    tc = [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]
+    resp = LLMResponse(
+        text="", model="m", usage=Usage(output_tokens=1),
+        tool_calls=tc, finish_reason="tool_calls",
+    )
+    out = internal_to_openai(resp, model="agentfold-auto")
+    choice = out["choices"][0]
+    assert choice["finish_reason"] == "tool_calls"
+    assert choice["message"]["tool_calls"] == tc
+    assert choice["message"]["content"] is None  # empty text -> null, OpenAI-style
+
+
+def test_extract_tools_from_tools_field() -> None:
+    body = {"tools": [{"type": "function", "function": {"name": "f"}}]}
+    assert extract_tools(body) == [{"type": "function", "function": {"name": "f"}}]
+
+
+def test_extract_tools_normalizes_legacy_functions() -> None:
+    body = {"functions": [{"name": "f", "parameters": {}}]}
+    tools = extract_tools(body)
+    assert tools == [{"type": "function", "function": {"name": "f", "parameters": {}}}]
+
+
+def test_extract_tools_none_when_absent() -> None:
+    assert extract_tools({"messages": []}) is None

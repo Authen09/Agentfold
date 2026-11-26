@@ -12,16 +12,18 @@ of G0 is tested without the extra.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from agentfold.gateway.budget_store import BudgetStore, InMemoryBudgetStore
 from agentfold.gateway.config import GatewayConfig, RouteConfig
 from agentfold.gateway.route_call import BudgetRejected, route_call
-from agentfold.gateway.translate import internal_to_openai, openai_to_internal
+from agentfold.gateway.stream import sse_stream
+from agentfold.gateway.translate import extract_tools, internal_to_openai, openai_to_internal
 from agentfold.llm.types import BudgetExceeded
 from agentfold.route.verifier import (
     Verdict,
@@ -30,6 +32,8 @@ from agentfold.route.verifier import (
     make_llm_verifier,
     make_scored_verifier,
 )
+
+logger = logging.getLogger("agentfold.gateway")
 
 
 def _bearer(request: Request) -> str:
@@ -94,7 +98,7 @@ def create_app(
         return {"object": "list", "data": data}
 
     @app.post("/v1/chat/completions")
-    async def chat_completions(request: Request) -> JSONResponse:
+    async def chat_completions(request: Request) -> Response:
         key = _bearer(request)
         keycfg = config.keys.get(key)
         if keycfg is None:
@@ -111,18 +115,16 @@ def create_app(
             return _error(str(exc), 400, "invalid_request_error")
         if not messages:
             return _error("'messages' must be a non-empty list", 400, "invalid_request_error")
-        if stream:
-            return _error(
-                "streaming is not supported yet (planned for G1); send stream=false",
-                400, "invalid_request_error",
-            )
 
         route = config.routes.get(keycfg.route)
         if route is None:  # pragma: no cover - config validates key->route at load
             return _error(f"route {keycfg.route!r} is not configured", 500, "config_error")
 
+        tools = extract_tools(body)
+        force_full = stream and keycfg.stream_passthrough
         verifier = _build_verifier(route, client)
         exhausted = store.exhausted(key, keycfg.monthly_cap_usd)
+        suffix = key[-4:]
         try:
             # Offload the blocking cascade (provider network I/O) to a worker
             # thread so one in-flight request does not stall the event loop —
@@ -139,22 +141,29 @@ def create_app(
                 verifier=verifier,
                 budget_exhausted=exhausted,
                 on_cap=keycfg.on_cap,
+                tools=tools,
+                force_full=force_full,
+                on_event=_event_logger(suffix),
             )
         except BudgetRejected as exc:
+            logger.warning("gateway reject key=…%s reason=budget-cap", suffix)
             return _error(str(exc), 402, "budget_exceeded")
         except BudgetExceeded:
             # The global spend backstop (AGENTFOLD_MAX_USD) tripped. Never a raw
             # 500: return a clean, retryable error without leaking spend figures.
+            logger.error("gateway 503 key=…%s reason=global-backstop", suffix)
             return _error(
                 "gateway spend backstop reached; please retry later",
                 503, "service_unavailable",
             )
         except Exception:  # noqa: BLE001 - correctness-first: never 500 / leak internals
             # A provider/upstream failure must not corrupt or expose the request.
+            # Logged server-side (with traceback) so a real bug is not invisible,
+            # while the caller gets a clean 502 with no internal detail.
+            logger.exception("gateway 502 key=…%s upstream/provider error", suffix)
             return _error("upstream provider error", 502, "upstream_error")
 
         store.add(key, result.cost_usd)
-        payload = internal_to_openai(result.response, model=alias)
         headers = {
             "x-agentfold-tier": result.tier,
             "x-agentfold-cost-usd": f"{result.cost_usd:.8f}",
@@ -164,6 +173,30 @@ def create_app(
         if result.mode == "shadow" and result.would_be_saving_usd is not None:
             headers["x-agentfold-would-tier"] = result.would_be_tier or ""
             headers["x-agentfold-would-save-usd"] = f"{result.would_be_saving_usd:.8f}"
+
+        if stream:
+            # Routing already chose the answer (buffered); re-emit it as SSE.
+            return StreamingResponse(
+                sse_stream(
+                    result.response.text,
+                    model=alias,
+                    finish_reason=result.response.finish_reason or "stop",
+                    tool_calls=result.response.tool_calls,
+                ),
+                media_type="text/event-stream",
+                headers=headers,
+            )
+        payload = internal_to_openai(result.response, model=alias)
         return JSONResponse(payload, headers=headers)
 
     return app
+
+
+def _event_logger(key_suffix: str):
+    """Build a route_call ``on_event`` hook that logs decisions (key redacted)."""
+
+    def hook(kind: str, info: dict[str, Any]) -> None:
+        level = logging.WARNING if kind == "fail_open" else logging.INFO
+        logger.log(level, "gateway event=%s key=…%s %s", kind, key_suffix, info)
+
+    return hook

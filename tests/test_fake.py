@@ -54,3 +54,21 @@ def test_deterministic_text() -> None:
     r1 = fake.complete(model="m", system=None, messages=_msgs("hello"), cache=False)
     r2 = fake.complete(model="m", system=None, messages=_msgs("hello"), cache=False)
     assert r1.text == r2.text
+
+
+def test_emits_tool_call_when_tools_present() -> None:
+    fake = FakeLLM()
+    resp = fake.complete(
+        model="claude-haiku-5-5", system=None, messages=_msgs("weather?"),
+        tools=[{"type": "function", "function": {"name": "get_weather"}}],
+    )
+    assert resp.text == ""
+    assert resp.finish_reason == "tool_calls"
+    assert resp.tool_calls is not None
+    assert resp.tool_calls[0]["function"]["name"] == "get_weather"
+
+
+def test_no_tool_calls_without_tools() -> None:
+    resp = FakeLLM().complete(model="m", system=None, messages=_msgs("x"))
+    assert resp.tool_calls is None
+    assert resp.finish_reason == "stop"

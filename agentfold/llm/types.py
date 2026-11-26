@@ -69,13 +69,21 @@ class Usage:
 
 @dataclass
 class LLMResponse:
-    """The result of one LLM call: text, token usage, model, and latency."""
+    """The result of one LLM call: text, token usage, model, and latency.
+
+    ``tool_calls``/``finish_reason`` are populated only when the request carried
+    tools and the model chose to call one (the gateway's tool-passthrough path).
+    They default to ``None``/``None`` so every existing text-only caller is
+    unchanged.
+    """
 
     text: str
     model: str
     usage: Usage
     latency_s: float = 0.0
     raw: Any = field(default=None, repr=False)
+    tool_calls: list[dict[str, Any]] | None = None
+    finish_reason: str | None = None
 
 
 class Provider(Protocol):
@@ -93,4 +101,5 @@ class Provider(Protocol):
         messages: list[Message],
         cache: bool = False,
         stop_sequences: list[str] | None = None,
+        tools: list[dict[str, Any]] | None = None,
     ) -> LLMResponse: ...

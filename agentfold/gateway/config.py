@@ -42,6 +42,7 @@ class KeyConfig:
     mode: str = "active"  # "active" | "shadow"
     monthly_cap_usd: float | None = None
     on_cap: str = "fail_open"  # "fail_open" | "reject"
+    stream_passthrough: bool = False  # streamed calls skip routing -> straight to full
 
 
 @dataclass
@@ -88,6 +89,7 @@ class GatewayConfig:
                 mode=mode,
                 monthly_cap_usd=k.get("monthly_cap_usd"),
                 on_cap=on_cap,
+                stream_passthrough=bool(k.get("stream_passthrough", False)),
             )
 
         return cls(routes=routes, keys=keys)

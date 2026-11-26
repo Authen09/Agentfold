@@ -18,9 +18,60 @@ adapter never takes, stores, or logs a key.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .types import LLMResponse, Message, Usage
+
+# OpenAI stop-reason -> OpenAI finish_reason (Anthropic uses different names).
+_FINISH = {
+    "end_turn": "stop",
+    "stop_sequence": "stop",
+    "max_tokens": "length",
+    "tool_use": "tool_calls",
+}
+
+
+def _finish_reason(stop_reason: str | None) -> str:
+    return _FINISH.get(stop_reason or "", "stop")
+
+
+def _openai_tools_to_anthropic(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Translate OpenAI ``{"type":"function","function":{...}}`` tool specs to
+    Anthropic ``{"name","description","input_schema"}``. Non-function tools and
+    malformed entries are skipped (the gateway still routes the turn to full)."""
+    out: list[dict[str, Any]] = []
+    for t in tools:
+        if not isinstance(t, dict):
+            continue
+        fn = t.get("function", t)
+        if not isinstance(fn, dict) or not fn.get("name"):
+            continue
+        spec: dict[str, Any] = {"name": fn["name"]}
+        if fn.get("description"):
+            spec["description"] = fn["description"]
+        spec["input_schema"] = fn.get("parameters") or {"type": "object", "properties": {}}
+        out.append(spec)
+    return out
+
+
+def _anthropic_tool_calls(content: Any) -> list[dict[str, Any]]:
+    """Extract Anthropic ``tool_use`` blocks as OpenAI-shape ``tool_calls``."""
+    calls: list[dict[str, Any]] = []
+    for b in content or []:
+        if getattr(b, "type", None) != "tool_use":
+            continue
+        calls.append(
+            {
+                "id": getattr(b, "id", ""),
+                "type": "function",
+                "function": {
+                    "name": getattr(b, "name", ""),
+                    "arguments": json.dumps(getattr(b, "input", {}) or {}),
+                },
+            }
+        )
+    return calls
 
 
 class AnthropicProvider:
@@ -88,6 +139,7 @@ class AnthropicProvider:
         messages: list[Message],
         cache: bool = False,
         stop_sequences: list[str] | None = None,
+        tools: list[dict[str, Any]] | None = None,
     ) -> LLMResponse:
         kwargs: dict[str, Any] = {
             "model": model,
@@ -105,6 +157,10 @@ class AnthropicProvider:
             seqs = [s for s in stop_sequences if s][:4]
             if seqs:
                 kwargs["stop_sequences"] = seqs
+        if tools:
+            anth_tools = _openai_tools_to_anthropic(tools)
+            if anth_tools:
+                kwargs["tools"] = anth_tools
         kwargs["thinking"] = self._thinking_payload(model)
 
         resp = self._client.messages.create(**kwargs)
@@ -112,6 +168,7 @@ class AnthropicProvider:
         text = "".join(
             b.text for b in resp.content if getattr(b, "type", None) == "text"
         )
+        tool_calls = _anthropic_tool_calls(resp.content)
         u = resp.usage
         usage = Usage(
             input_tokens=getattr(u, "input_tokens", 0) or 0,
@@ -119,4 +176,9 @@ class AnthropicProvider:
             cache_write_tokens=getattr(u, "cache_creation_input_tokens", 0) or 0,
             output_tokens=getattr(u, "output_tokens", 0) or 0,
         )
-        return LLMResponse(text=text, model=model, usage=usage, raw=resp)
+        stop_reason = getattr(resp, "stop_reason", None)
+        finish_reason = "tool_calls" if tool_calls else _finish_reason(stop_reason)
+        return LLMResponse(
+            text=text, model=model, usage=usage, raw=resp,
+            tool_calls=tool_calls or None, finish_reason=finish_reason,
+        )

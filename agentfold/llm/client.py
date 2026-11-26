@@ -73,15 +73,20 @@ class BudgetedClient:
         cache: bool = False,
         label: str = "",
         stop_sequences: list[str] | None = None,
+        tools: list[dict[str, Any]] | None = None,
     ) -> LLMResponse:
         # Pre-call gate: never START a call once we've hit the cap.
         if self.spent_usd >= self.max_usd:
             raise BudgetExceeded(self.spent_usd, self.max_usd, "cap reached before call")
 
         t0 = time.monotonic()
-        # Forward stop_sequences only when set, so providers that predate the
-        # parameter (e.g. test fakes) keep working on the default path.
-        extra: dict[str, Any] = {} if stop_sequences is None else {"stop_sequences": stop_sequences}
+        # Forward optional params only when set, so providers that predate a
+        # parameter (e.g. minimal test fakes) keep working on the default path.
+        extra: dict[str, Any] = {}
+        if stop_sequences is not None:
+            extra["stop_sequences"] = stop_sequences
+        if tools is not None:
+            extra["tools"] = tools
         resp = self.provider.complete(
             model=model, system=system, messages=messages, cache=cache, **extra
         )

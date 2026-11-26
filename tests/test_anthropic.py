@@ -98,3 +98,73 @@ def test_stop_sequences_omitted_when_none_or_empty_and_filtered() -> None:
                messages=[{"role": "user", "content": "x"}],
                stop_sequences=["", "a", "b", "c", "d", "e"])
     assert p._client.last_kwargs["stop_sequences"] == ["a", "b", "c", "d"]
+
+
+class _ToolUseBlock:
+    type = "tool_use"
+    id = "tu_1"
+    name = "get_weather"
+    input = {"city": "Paris"}
+
+
+class _ToolResp:
+    content = [_ToolUseBlock()]
+    usage = _Usage()
+    stop_reason = "tool_use"
+
+
+class _ToolRecorder:
+    def __init__(self) -> None:
+        self.last_kwargs: dict | None = None
+        self.messages = self
+
+    def create(self, **kwargs):
+        self.last_kwargs = kwargs
+        return _ToolResp()
+
+
+def test_tools_translated_to_anthropic_schema() -> None:
+    p = AnthropicProvider(client=_RecorderClient())
+    p.complete(
+        model="claude-sonnet-5-5", system="s",
+        messages=[{"role": "user", "content": "x"}],
+        tools=[{
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "look up weather",
+                "parameters": {"type": "object", "properties": {"city": {"type": "string"}}},
+            },
+        }],
+    )
+    tool = p._client.last_kwargs["tools"][0]
+    assert tool["name"] == "get_weather"
+    assert tool["description"] == "look up weather"
+    assert tool["input_schema"]["properties"]["city"]["type"] == "string"
+
+
+def test_tool_use_block_becomes_openai_tool_calls() -> None:
+    import json
+
+    p = AnthropicProvider(client=_ToolRecorder())
+    resp = p.complete(
+        model="claude-sonnet-5-5", system="s",
+        messages=[{"role": "user", "content": "x"}],
+        tools=[{"type": "function", "function": {"name": "get_weather"}}],
+    )
+    assert resp.finish_reason == "tool_calls"
+    assert resp.tool_calls is not None
+    call = resp.tool_calls[0]
+    assert call["id"] == "tu_1"
+    assert call["function"]["name"] == "get_weather"
+    assert json.loads(call["function"]["arguments"]) == {"city": "Paris"}
+
+
+def test_text_response_has_stop_finish_reason() -> None:
+    # The plain text recorder has no stop_reason -> defaults to "stop", no tool_calls.
+    p = AnthropicProvider(client=_RecorderClient())
+    resp = p.complete(
+        model="claude-haiku-5-5", system="s", messages=[{"role": "user", "content": "x"}]
+    )
+    assert resp.finish_reason == "stop"
+    assert resp.tool_calls is None

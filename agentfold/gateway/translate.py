@@ -81,6 +81,21 @@ def openai_to_internal(
     return system, turns, has_tools, alias, stream
 
 
+def extract_tools(body: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The request's ``tools`` list to forward to the model, or ``None``.
+
+    Normalizes the legacy ``functions`` form to the ``{"type":"function",...}``
+    tool form so the provider adapter sees one shape.
+    """
+    tools = body.get("tools")
+    if isinstance(tools, list) and tools:
+        return [t for t in tools if isinstance(t, dict)]
+    functions = body.get("functions")
+    if isinstance(functions, list) and functions:
+        return [{"type": "function", "function": f} for f in functions if isinstance(f, dict)]
+    return None
+
+
 def internal_to_openai(
     resp: LLMResponse,
     *,
@@ -99,6 +114,13 @@ def internal_to_openai(
     ts = created if created is not None else int(time.time())
     prompt_tokens = resp.usage.total_input
     completion_tokens = resp.usage.output_tokens
+
+    message: dict[str, Any] = {"role": "assistant", "content": resp.text or None}
+    choice_finish = resp.finish_reason or finish_reason
+    if resp.tool_calls:
+        message["tool_calls"] = resp.tool_calls
+        choice_finish = "tool_calls"
+
     return {
         "id": rid,
         "object": "chat.completion",
@@ -107,8 +129,8 @@ def internal_to_openai(
         "choices": [
             {
                 "index": 0,
-                "message": {"role": "assistant", "content": resp.text},
-                "finish_reason": finish_reason,
+                "message": message,
+                "finish_reason": choice_finish,
             }
         ],
         "usage": {

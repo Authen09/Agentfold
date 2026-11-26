@@ -133,6 +133,69 @@ def test_verifier_error_fails_open_to_full(tmp_path) -> None:
     assert client.n_calls == 2
 
 
+def test_tools_passthrough_forwards_tools_and_returns_tool_calls(tmp_path) -> None:
+    client = _client(tmp_path)
+    tools = [{"type": "function", "function": {"name": "lookup", "parameters": {}}}]
+    res = route_call(
+        client, system=None, messages=MSGS, has_tools=True, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=_confident, tools=tools,
+    )
+    assert res.tier == "full"
+    assert "tools" in res.reason
+    assert client.n_calls == 1  # no cheap/verify
+    # Tools reached the model (FakeLLM emits a tool_call), surfaced on the response.
+    assert res.response.tool_calls is not None
+    assert res.response.tool_calls[0]["function"]["name"] == "lookup"
+    assert res.response.finish_reason == "tool_calls"
+
+
+def test_force_full_stream_passthrough(tmp_path) -> None:
+    client = _client(tmp_path)
+    res = route_call(
+        client, system=None, messages=MSGS, has_tools=False, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=_confident, force_full=True,
+    )
+    assert res.tier == "full"
+    assert res.reason == "stream-passthrough"
+    assert client.n_calls == 1
+
+
+def test_on_event_fires_fail_open_on_verifier_error(tmp_path) -> None:
+    client = _client(tmp_path)
+    events: list[tuple[str, dict]] = []
+
+    def boom(_q, _a):
+        raise RuntimeError("down")
+
+    route_call(
+        client, system=None, messages=MSGS, has_tools=False, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=boom,
+        on_event=lambda kind, info: events.append((kind, info)),
+    )
+    kinds = [k for k, _ in events]
+    assert "fail_open" in kinds
+    info = dict(events)["fail_open"]
+    assert "verifier-error" in info["reason"]
+
+
+def test_on_event_fires_accepted_and_escalated(tmp_path) -> None:
+    ev_ok: list[str] = []
+    route_call(
+        _client(tmp_path), system=None, messages=MSGS, has_tools=False, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=_confident,
+        on_event=lambda k, _i: ev_ok.append(k),
+    )
+    assert ev_ok == ["accepted"]
+
+    ev_esc: list[str] = []
+    route_call(
+        _client(tmp_path), system=None, messages=MSGS, has_tools=False, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=_unsure,
+        on_event=lambda k, _i: ev_esc.append(k),
+    )
+    assert ev_esc == ["escalated"]
+
+
 def test_heuristic_verifier_accepts_fake_answer(tmp_path) -> None:
     # Integration sanity: the real heuristic verifier trusts a normal (non-empty,
     # non-hedging) FakeLLM answer, so active mode returns cheap.

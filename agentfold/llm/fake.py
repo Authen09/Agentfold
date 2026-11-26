@@ -18,6 +18,7 @@ real tokenizer. The LIVE run is the real measurement.
 from __future__ import annotations
 
 import hashlib
+from typing import Any
 
 from .types import LLMResponse, Message, Usage
 
@@ -65,6 +66,7 @@ class FakeLLM:
         messages: list[Message],
         cache: bool = False,
         stop_sequences: list[str] | None = None,
+        tools: list[dict[str, Any]] | None = None,
     ) -> LLMResponse:
         self.calls += 1
         if not messages:
@@ -93,5 +95,27 @@ class FakeLLM:
 
         # Deterministic, content-free text (never echo prompt content verbatim).
         digest = hashlib.sha256(last.encode()).hexdigest()[:8]
+
+        # Tool passthrough: when the request carries tools, deterministically
+        # "call" the first one with empty args, mirroring how a real model would
+        # emit tool_calls. This lets the gateway's tool path be tested offline.
+        if tools:
+            first = tools[0]
+            fn = first.get("function", first) if isinstance(first, dict) else {}
+            name = str(fn.get("name", "tool")) if isinstance(fn, dict) else "tool"
+            tool_calls = [
+                {
+                    "id": f"call_{digest}",
+                    "type": "function",
+                    "function": {"name": name, "arguments": "{}"},
+                }
+            ]
+            return LLMResponse(
+                text="", model=model, usage=usage, latency_s=0.0,
+                tool_calls=tool_calls, finish_reason="tool_calls",
+            )
+
         text = f"[fake:{model}:{digest}]"
-        return LLMResponse(text=text, model=model, usage=usage, latency_s=0.0)
+        return LLMResponse(
+            text=text, model=model, usage=usage, latency_s=0.0, finish_reason="stop"
+        )

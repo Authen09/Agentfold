@@ -186,7 +186,21 @@ def test_per_key_cap_rejects_second_request(tmp_path) -> None:
     assert r2.status_code == 402  # now over cap -> rejected
 
 
-def test_streaming_requested_is_rejected_in_g0(tmp_path) -> None:
+def _sse_payloads(text: str) -> list[dict]:
+    """Parse ``data: {...}`` SSE lines into dicts, dropping the [DONE] sentinel."""
+    import json
+
+    out = []
+    for line in text.splitlines():
+        if line.startswith("data: "):
+            body = line[len("data: "):]
+            if body.strip() == "[DONE]":
+                continue
+            out.append(json.loads(body))
+    return out
+
+
+def test_streaming_returns_sse_and_reassembles(tmp_path) -> None:
     body = _body()
     body["stream"] = True
     r = _client(tmp_path).post(
@@ -194,4 +208,87 @@ def test_streaming_requested_is_rejected_in_g0(tmp_path) -> None:
         headers={"Authorization": f"Bearer {ACTIVE_KEY}"},
         json=body,
     )
-    assert r.status_code == 400  # streaming is G1
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    # Decision headers are still present on the streamed response.
+    assert r.headers["x-agentfold-tier"] == "cheap"
+    assert r.text.strip().endswith("data: [DONE]")
+    chunks = _sse_payloads(r.text)
+    assert all(c["object"] == "chat.completion.chunk" for c in chunks)
+    # Reassembled content deltas equal the model's answer.
+    content = "".join(
+        c["choices"][0]["delta"].get("content", "")
+        for c in chunks
+    )
+    assert content.startswith("[fake:")
+    assert chunks[-1]["choices"][0]["finish_reason"] == "stop"
+
+
+def test_tool_request_returns_tool_calls(tmp_path) -> None:
+    body = _body()
+    body["tools"] = [
+        {"type": "function", "function": {"name": "get_weather", "parameters": {}}}
+    ]
+    r = _client(tmp_path).post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {ACTIVE_KEY}"},
+        json=body,
+    )
+    assert r.status_code == 200
+    # Tool turns go straight to full (no routing) and return tool_calls.
+    assert r.headers["x-agentfold-tier"] == "full"
+    choice = r.json()["choices"][0]
+    assert choice["finish_reason"] == "tool_calls"
+    assert choice["message"]["tool_calls"][0]["function"]["name"] == "get_weather"
+
+
+def test_streamed_tool_request_emits_tool_call_delta(tmp_path) -> None:
+    body = _body()
+    body["stream"] = True
+    body["tools"] = [
+        {"type": "function", "function": {"name": "get_weather", "parameters": {}}}
+    ]
+    r = _client(tmp_path).post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {ACTIVE_KEY}"},
+        json=body,
+    )
+    assert r.status_code == 200
+    chunks = _sse_payloads(r.text)
+    tool_deltas = [
+        c["choices"][0]["delta"]["tool_calls"]
+        for c in chunks
+        if "tool_calls" in c["choices"][0]["delta"]
+    ]
+    assert tool_deltas and tool_deltas[0][0]["function"]["name"] == "get_weather"
+    assert chunks[-1]["choices"][0]["finish_reason"] == "tool_calls"
+
+
+def test_stream_passthrough_key_skips_routing(tmp_path) -> None:
+    cfg = GatewayConfig.from_dict(
+        {
+            "routes": {
+                "agentfold-auto": {
+                    "cheap": "claude-haiku-5-5",
+                    "full": "claude-sonnet-5-5",
+                    "verifier": "heuristic",
+                }
+            },
+            "keys": {
+                "sk-sp": {
+                    "mode": "active",
+                    "route": "agentfold-auto",
+                    "stream_passthrough": True,
+                }
+            },
+        }
+    )
+    budgeted = BudgetedClient(FakeLLM(), log_path=tmp_path / "g.jsonl", max_usd=100.0)
+    tc = TestClient(create_app(cfg, budgeted))
+    body = _body()
+    body["stream"] = True
+    r = tc.post("/v1/chat/completions", headers={"Authorization": "Bearer sk-sp"}, json=body)
+    assert r.status_code == 200
+    # Streamed call with stream_passthrough -> straight to full, no cheap/verify.
+    assert r.headers["x-agentfold-tier"] == "full"
+    assert budgeted.n_calls == 1

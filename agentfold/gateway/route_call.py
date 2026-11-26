@@ -17,12 +17,17 @@ Design (docs/gateway_design.md §2-3, §6):
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from agentfold.llm.pricing import cost_usd
 from agentfold.llm.types import LLMResponse, Message
 from agentfold.route.verifier import Verifier
+
+# An observability hook fired at each decision point: (kind, info).
+# kind in {"passthrough","accepted","escalated","fail_open","shadow"}.
+EventHook = Callable[[str, dict[str, Any]], None]
 
 
 class BudgetRejected(RuntimeError):
@@ -62,6 +67,7 @@ def _call(
     system: str | None,
     messages: list[Message],
     label: str,
+    tools: list[dict[str, Any]] | None = None,
 ) -> tuple[LLMResponse, float]:
     """One metered call; returns (response, this call's USD cost).
 
@@ -71,7 +77,9 @@ def _call(
     shared client serves several requests concurrently — diffing shared mutable
     state would mis-attribute cost across interleaved calls.
     """
-    resp = client.call(model=model, system=system, messages=messages, label=label)
+    resp = client.call(
+        model=model, system=system, messages=messages, label=label, tools=tools
+    )
     cost = cost_usd(model, resp.usage, getattr(client, "prices", None))
     return resp, cost
 
@@ -89,43 +97,54 @@ def route_call(
     budget_exhausted: bool = False,
     on_cap: str = "fail_open",
     question: str | None = None,
+    tools: list[dict[str, Any]] | None = None,
+    force_full: bool = False,
+    on_event: EventHook | None = None,
 ) -> RouteCallResult:
     q = question if question is not None else _last_user(messages)
 
-    # 1. Tool/function turns have no final answer to verify -> straight to full.
-    if has_tools:
-        resp, cost = _call(client, full_model, system, messages, "gateway:full")
+    def emit(kind: str, info: dict[str, Any]) -> None:
+        if on_event is not None:
+            on_event(kind, info)
+
+    def _passthrough(reason: str, pass_tools: list[dict[str, Any]] | None) -> RouteCallResult:
+        # Full model, no routing. Tools are forwarded so the model can call them.
+        resp, cost = _call(client, full_model, system, messages, "gateway:full", pass_tools)
         shadow = mode == "shadow"
+        emit("passthrough", {"reason": reason, "tier": "full", "cost_usd": cost})
         return RouteCallResult(
             response=resp, tier="full", escalated=False, mode=mode,
-            reason="tools-passthrough", cost_usd=cost,
+            reason=reason, cost_usd=cost,
             would_be_tier="full" if shadow else None,
             would_be_cost_usd=cost if shadow else None,
             would_be_saving_usd=0.0 if shadow else None,
         )
 
-    # 2. Budget exhausted for this key.
+    # 1. Tool turns have no final answer to verify -> full, with tools forwarded.
+    if has_tools:
+        return _passthrough("tools-passthrough", tools)
+
+    # 2. Stream passthrough (per-key): skip routing to keep first-token latency low.
+    if force_full:
+        return _passthrough("stream-passthrough", None)
+
+    # 3. Budget exhausted for this key.
     if budget_exhausted:
         if on_cap == "reject":
+            emit("fail_open", {"reason": "budget-reject"})
             raise BudgetRejected("per-key budget cap reached; request rejected (on_cap=reject)")
-        resp, cost = _call(client, full_model, system, messages, "gateway:full")
-        shadow = mode == "shadow"
-        return RouteCallResult(
-            response=resp, tier="full", escalated=False, mode=mode,
-            reason="budget-fail-open", cost_usd=cost,
-            would_be_tier="full" if shadow else None,
-            would_be_cost_usd=cost if shadow else None,
-            would_be_saving_usd=0.0 if shadow else None,
-        )
+        return _passthrough("budget-fail-open", None)
 
-    # 3. Cascade: run cheap, then verify it.
+    # 4. Cascade: run cheap, then verify it.
     cheap_resp, cheap_cost = _call(client, cheap_model, system, messages, "gateway:cheap")
+    errored = False
     try:
         verdict = verifier(q, cheap_resp.text)
         confident = bool(verdict.confident)
         verify_cost = float(getattr(verdict, "cost_usd", 0.0) or 0.0)
         vreason = verdict.reason
     except Exception as exc:  # noqa: BLE001 - correctness-first: never drop the request
+        errored = True
         confident = False  # fail open -> escalate to full
         verify_cost = 0.0
         vreason = f"verifier-error:{type(exc).__name__}"
@@ -133,11 +152,13 @@ def route_call(
     would_escalate = not confident
     would_be_tier = "full" if would_escalate else "cheap"
 
-    # 4a. Shadow mode: always return full, but record what the cascade would do.
+    # 5a. Shadow mode: always return full, but record what the cascade would do.
     if mode == "shadow":
         full_resp, full_cost = _call(client, full_model, system, messages, "gateway:full")
         total = cheap_cost + verify_cost + full_cost
         would_be_cost = cheap_cost + verify_cost + (full_cost if would_escalate else 0.0)
+        saving = full_cost - would_be_cost
+        emit("shadow", {"would_be_tier": would_be_tier, "would_be_saving_usd": saving})
         return RouteCallResult(
             response=full_resp, tier="full", escalated=False, mode="shadow",
             reason=f"shadow:{vreason}", cost_usd=total,
@@ -146,16 +167,20 @@ def route_call(
             # Saving vs always sending full. Positive only when cheap would have
             # been accepted; <= 0 when the cascade would have escalated anyway
             # (it then pays cheap+verify ON TOP of full). Never overstated.
-            would_be_saving_usd=full_cost - would_be_cost,
+            would_be_saving_usd=saving,
         )
 
-    # 4b. Active mode: accept cheap if confident, else escalate to full.
+    # 5b. Active mode: accept cheap if confident, else escalate to full.
     if confident:
+        emit("accepted", {"tier": "cheap", "reason": vreason})
         return RouteCallResult(
             response=cheap_resp, tier="cheap", escalated=False, mode="active",
             reason=f"accepted:{vreason}", cost_usd=cheap_cost + verify_cost,
         )
     full_resp, full_cost = _call(client, full_model, system, messages, "gateway:full")
+    # A verifier *error* that forced the escalation is a fail-open, not a normal
+    # low-confidence escalation — surfaced distinctly so operators can see it.
+    emit("fail_open" if errored else "escalated", {"reason": vreason, "tier": "full"})
     return RouteCallResult(
         response=full_resp, tier="full", escalated=True, mode="active",
         reason=f"escalated:{vreason}", cost_usd=cheap_cost + verify_cost + full_cost,
