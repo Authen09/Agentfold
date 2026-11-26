@@ -1,0 +1,61 @@
+"""G1 shadow-measure core (offline, FakeLLM): would-be saving + row data."""
+
+from __future__ import annotations
+
+from agentfold.gateway.shadow_measure import load_prompts, measure
+from agentfold.llm.client import BudgetedClient
+from agentfold.llm.fake import FakeLLM
+from agentfold.route.verifier import Verdict, make_heuristic_verifier
+
+CHEAP = "claude-haiku-5-5"
+FULL = "claude-sonnet-5-5"
+
+
+def _client(tmp_path):
+    return BudgetedClient(FakeLLM(), log_path=tmp_path / "g.jsonl", max_usd=100.0)
+
+
+def _prompts():
+    return [(None, [{"role": "user", "content": q}]) for q in ("a?", "bb?", "ccc?")]
+
+
+def test_measure_reports_positive_saving_when_cheap_accepted(tmp_path) -> None:
+    summary, rows = measure(
+        _client(tmp_path), _prompts(), cheap_model=CHEAP, full_model=FULL,
+        verifier=make_heuristic_verifier(),  # trusts the (non-empty) fake answers
+    )
+    assert summary.n == 3
+    # Cheap accepted on all -> would-be is cheaper than always-full -> saving > 0.
+    assert summary.always_full_usd > summary.would_be_usd
+    assert summary.saving_usd > 0
+    assert 0 < summary.saving_pct <= 100
+    assert summary.escalation_rate == 0.0
+    assert all(r["would_be_tier"] == "cheap" for r in rows)
+    # Rows carry costs only, never prompt content.
+    assert "content" not in rows[0] and "prompt" not in rows[0]
+
+
+def test_measure_all_escalate_when_verifier_unsure(tmp_path) -> None:
+    summary, _ = measure(
+        _client(tmp_path), _prompts(), cheap_model=CHEAP, full_model=FULL,
+        verifier=lambda _q, _a: Verdict(False, "no"),
+    )
+    assert summary.escalation_rate == 1.0
+    # Escalating everything would cost MORE than always-full (cheap+verify on top),
+    # so the honest saving is non-positive — never reported as a gain.
+    assert summary.saving_usd <= 0
+
+
+def test_load_prompts_both_shapes(tmp_path) -> None:
+    p = tmp_path / "prompts.jsonl"
+    p.write_text(
+        '{"prompt": "hello"}\n'
+        '{"messages": [{"role": "system", "content": "be terse"}, '
+        '{"role": "user", "content": "hi"}]}\n',
+        encoding="utf-8",
+    )
+    prompts = load_prompts(p)
+    assert prompts[0] == (None, [{"role": "user", "content": "hello"}])
+    system, messages = prompts[1]
+    assert system == "be terse"
+    assert messages == [{"role": "user", "content": "hi"}]

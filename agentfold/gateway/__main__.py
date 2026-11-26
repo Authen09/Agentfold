@@ -1,0 +1,96 @@
+"""Run the gateway as a server: ``python -m agentfold.gateway``.
+
+Builds an app wired to a real ``BudgetedClient(AnthropicProvider())`` and serves
+it with uvicorn, so any OpenAI-compatible client can point ``base_url`` at it.
+Config comes from a JSON file argument, or a built-in single-route dev default.
+
+Environment:
+  ANTHROPIC_API_KEY   provider key (loaded from .env if present; never logged)
+  AGENTFOLD_MAX_USD   hard global spend backstop (BudgetedClient default)
+  GATEWAY_MODE        dev default key mode: "active" (default) | "shadow"
+  GATEWAY_DEV_KEY     dev default API key (default: sk-agentfold-dev)
+  GATEWAY_HOST/PORT   bind address (default 127.0.0.1:8000)
+
+Example:
+    export AGENTFOLD_MAX_USD=4
+    python -m agentfold.gateway
+    curl http://127.0.0.1:8000/v1/chat/completions \
+      -H "Authorization: Bearer sk-agentfold-dev" -H "Content-Type: application/json" \
+      -d '{"model":"agentfold-auto","messages":[{"role":"user","content":"hi"}]}'
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from agentfold.gateway.app import create_app
+from agentfold.gateway.config import GatewayConfig
+
+
+def build_default_config(
+    *, mode: str | None = None, dev_key: str | None = None, verifier: str = "binary"
+) -> GatewayConfig:
+    """A single-route (Haiku cheap / Sonnet full) dev config with one API key."""
+    mode = mode or os.environ.get("GATEWAY_MODE", "active")
+    dev_key = dev_key or os.environ.get("GATEWAY_DEV_KEY", "sk-agentfold-dev")
+    return GatewayConfig.from_dict(
+        {
+            "routes": {
+                "agentfold-auto": {
+                    "cheap": "claude-haiku-5-5",
+                    "full": "claude-sonnet-5-5",
+                    "verifier": verifier,
+                }
+            },
+            "keys": {dev_key: {"mode": mode, "route": "agentfold-auto"}},
+        }
+    )
+
+
+def load_config(path: str | Path) -> GatewayConfig:
+    data: dict[str, Any] = json.loads(Path(path).read_text(encoding="utf-8"))
+    return GatewayConfig.from_dict(data)
+
+
+def build_app(config: GatewayConfig | None = None, client: Any = None) -> Any:
+    """Build the ASGI app. ``client`` is injectable for tests; the default is a
+    live ``BudgetedClient(AnthropicProvider())`` (needs the anthropic extra + key)."""
+    cfg = config or build_default_config()
+    if client is None:
+        from agentfold.llm.anthropic import AnthropicProvider
+        from agentfold.llm.client import BudgetedClient
+
+        client = BudgetedClient(AnthropicProvider())  # reads AGENTFOLD_MAX_USD
+    return create_app(cfg, client)
+
+
+def main(argv: list[str] | None = None) -> int:  # pragma: no cover - serving loop
+    import argparse
+
+    import uvicorn
+
+    from agentfold.gateway._env import load_dotenv
+
+    ap = argparse.ArgumentParser(description="Serve the agentfold routing gateway.")
+    ap.add_argument("config", nargs="?", help="path to a JSON gateway config (optional)")
+    ap.add_argument("--host", default=os.environ.get("GATEWAY_HOST", "127.0.0.1"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("GATEWAY_PORT", "8000")))
+    args = ap.parse_args(argv)
+
+    load_dotenv()
+    cfg = load_config(args.config) if args.config else build_default_config()
+    app = build_app(cfg)
+    routes = ", ".join(cfg.routes)
+    print(
+        f"agentfold gateway: http://{args.host}:{args.port}  "
+        f"routes=[{routes}]  keys={len(cfg.keys)}"
+    )
+    uvicorn.run(app, host=args.host, port=args.port)
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
