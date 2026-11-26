@@ -48,6 +48,11 @@ class RouteConfig:
     verifier: str = "heuristic"
     cheap_provider: str = DEFAULT_PROVIDER
     full_provider: str = DEFAULT_PROVIDER
+    # Pass provider prompt-caching through (Anthropic cache_control; OpenAI caches
+    # automatically regardless). Helps traffic with a large repeated prefix (fixed
+    # system / RAG context); adds a small cache-write premium on non-repeated
+    # prompts, so it is opt-in (default off).
+    cache: bool = False
 
 
 @dataclass
@@ -103,6 +108,7 @@ class GatewayConfig:
                 verifier=verifier,
                 cheap_provider=cheap_provider,
                 full_provider=full_provider,
+                cache=bool(r.get("cache", False)),
             )
 
         prices: dict[str, ModelPrice] = {}

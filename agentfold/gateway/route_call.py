@@ -69,6 +69,7 @@ def _call(
     label: str,
     tools: list[dict[str, Any]] | None = None,
     tool_choice: Any = None,
+    cache: bool = False,
 ) -> tuple[LLMResponse, float]:
     """One metered call; returns (response, this call's USD cost).
 
@@ -80,7 +81,7 @@ def _call(
     """
     resp = client.call(
         model=model, system=system, messages=messages, label=label,
-        tools=tools, tool_choice=tool_choice,
+        tools=tools, tool_choice=tool_choice, cache=cache,
     )
     cost = cost_usd(model, resp.usage, getattr(client, "prices", None))
     return resp, cost
@@ -102,6 +103,7 @@ def route_call(
     tools: list[dict[str, Any]] | None = None,
     tool_choice: Any = None,
     force_full: bool = False,
+    cache: bool = False,
     on_event: EventHook | None = None,
 ) -> RouteCallResult:
     q = question if question is not None else _last_user(messages)
@@ -117,7 +119,8 @@ def route_call(
     ) -> RouteCallResult:
         # Full model, no routing. Tools are forwarded so the model can call them.
         resp, cost = _call(
-            client, full_model, system, messages, "gateway:full", pass_tools, pass_choice
+            client, full_model, system, messages, "gateway:full",
+            pass_tools, pass_choice, cache,
         )
         shadow = mode == "shadow"
         emit("passthrough", {"reason": reason, "tier": "full", "cost_usd": cost})
@@ -148,7 +151,9 @@ def route_call(
         return _passthrough("budget-fail-open", None)
 
     # 4. Cascade: run cheap, then verify it.
-    cheap_resp, cheap_cost = _call(client, cheap_model, system, messages, "gateway:cheap")
+    cheap_resp, cheap_cost = _call(
+        client, cheap_model, system, messages, "gateway:cheap", cache=cache
+    )
     errored = False
     try:
         verdict = verifier(q, cheap_resp.text)
@@ -166,7 +171,9 @@ def route_call(
 
     # 5a. Shadow mode: always return full, but record what the cascade would do.
     if mode == "shadow":
-        full_resp, full_cost = _call(client, full_model, system, messages, "gateway:full")
+        full_resp, full_cost = _call(
+            client, full_model, system, messages, "gateway:full", cache=cache
+        )
         total = cheap_cost + verify_cost + full_cost
         would_be_cost = cheap_cost + verify_cost + (full_cost if would_escalate else 0.0)
         saving = full_cost - would_be_cost
@@ -189,7 +196,7 @@ def route_call(
             response=cheap_resp, tier="cheap", escalated=False, mode="active",
             reason=f"accepted:{vreason}", cost_usd=cheap_cost + verify_cost,
         )
-    full_resp, full_cost = _call(client, full_model, system, messages, "gateway:full")
+    full_resp, full_cost = _call(client, full_model, system, messages, "gateway:full", cache=cache)
     # A verifier *error* that forced the escalation is a fail-open, not a normal
     # low-confidence escalation — surfaced distinctly so operators can see it.
     emit("fail_open" if errored else "escalated", {"reason": vreason, "tier": "full"})

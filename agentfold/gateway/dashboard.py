@@ -1,0 +1,161 @@
+"""Savings dashboard: aggregate the gateway's per-request event log (design §7 G3).
+
+Turns the JSONL the running gateway writes (one ``event_row`` per request) into a
+summary: tier split, escalation rate, actual spend, and — for shadow-mode traffic
+— the measured would-be route saving. This is what converts "proven on a
+benchmark" into "here is what routing does on YOUR real traffic": run a key in
+shadow mode for a while, then point this at the log.
+
+``summarize`` is a pure function over rows (tested offline); ``main`` is the CLI.
+
+Note on active-mode saving: active requests only run the tier they used, so the
+log has no always-full counterfactual for cheap-accepted requests — a real saving
+number needs **shadow** mode (which does compute it). For active traffic the
+dashboard reports utilization (tier split + actual spend) honestly, not a saving.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+
+@dataclass
+class DashboardSummary:
+    n: int
+    n_active: int
+    n_shadow: int
+    cheap_count: int
+    full_count: int
+    active_escalation_rate: float  # among active requests, fraction served by full
+    actual_spend_usd: float
+    # Shadow-only measured saving (the validation number):
+    shadow_always_full_usd: float
+    shadow_would_be_usd: float
+    shadow_saving_usd: float
+    shadow_saving_pct: float
+
+    def as_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        for k in (
+            "actual_spend_usd", "shadow_always_full_usd",
+            "shadow_would_be_usd", "shadow_saving_usd",
+        ):
+            d[k] = round(d[k], 8)
+        d["active_escalation_rate"] = round(d["active_escalation_rate"], 4)
+        d["shadow_saving_pct"] = round(d["shadow_saving_pct"], 2)
+        return d
+
+
+def load_events(path: str | Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line:
+            rows.append(json.loads(line))
+    return rows
+
+
+def summarize(rows: list[dict[str, Any]]) -> DashboardSummary:
+    n_active = n_shadow = cheap = full = active_full = 0
+    spend = 0.0
+    s_full = s_would = s_saving = 0.0
+    for r in rows:
+        mode = r.get("mode")
+        tier = r.get("tier")
+        spend += float(r.get("cost_usd", 0.0) or 0.0)
+        if tier == "cheap":
+            cheap += 1
+        elif tier == "full":
+            full += 1
+        if mode == "active":
+            n_active += 1
+            if tier == "full":
+                active_full += 1
+        elif mode == "shadow":
+            n_shadow += 1
+            would = float(r.get("would_be_cost_usd", 0.0) or 0.0)
+            saving = float(r.get("would_be_saving_usd", 0.0) or 0.0)
+            s_would += would
+            s_saving += saving
+            s_full += would + saving
+    return DashboardSummary(
+        n=len(rows),
+        n_active=n_active,
+        n_shadow=n_shadow,
+        cheap_count=cheap,
+        full_count=full,
+        active_escalation_rate=(active_full / n_active) if n_active else 0.0,
+        actual_spend_usd=spend,
+        shadow_always_full_usd=s_full,
+        shadow_would_be_usd=s_would,
+        shadow_saving_usd=s_saving,
+        shadow_saving_pct=(s_saving / s_full * 100.0) if s_full else 0.0,
+    )
+
+
+def format_text(s: DashboardSummary) -> str:
+    out = [
+        "\n=== agentfold gateway — savings dashboard ===",
+        f"requests:        {s.n}  (active {s.n_active}, shadow {s.n_shadow})",
+        f"tier split:      cheap {s.cheap_count} / full {s.full_count}",
+        f"actual spend:    ${s.actual_spend_usd:.6f}",
+    ]
+    if s.n_active:
+        out.append(f"active escalation: {s.active_escalation_rate * 100:.1f}% served by full")
+    if s.n_shadow:
+        out += [
+            "--- shadow-measured saving ---",
+            f"always-full:     ${s.shadow_always_full_usd:.6f}",
+            f"routed would-be: ${s.shadow_would_be_usd:.6f}",
+            f"SAVING:          ${s.shadow_saving_usd:.6f}  ({s.shadow_saving_pct:.1f}%)",
+        ]
+    else:
+        out.append("(no shadow traffic -> no saving number; run a key in shadow mode to measure)")
+    return "\n".join(out) + "\n"
+
+
+def format_html(s: DashboardSummary) -> str:
+    saving_block = (
+        f"<tr><td>Would-be saving (shadow)</td><td><b>${s.shadow_saving_usd:.4f} "
+        f"({s.shadow_saving_pct:.1f}%)</b></td></tr>"
+        if s.n_shadow
+        else "<tr><td>Saving</td><td>run shadow mode to measure</td></tr>"
+    )
+    return f"""<!doctype html><html><head><meta charset="utf-8">
+<title>agentfold gateway — savings</title>
+<style>body{{font:14px system-ui,sans-serif;margin:2rem;color:#111}}
+table{{border-collapse:collapse}}td{{padding:.3rem .8rem;border-bottom:1px solid #eee}}
+h1{{font-size:1.2rem}}</style></head><body>
+<h1>agentfold gateway — savings</h1>
+<table>
+<tr><td>Requests</td><td>{s.n} (active {s.n_active}, shadow {s.n_shadow})</td></tr>
+<tr><td>Tier split</td><td>cheap {s.cheap_count} / full {s.full_count}</td></tr>
+<tr><td>Actual spend</td><td>${s.actual_spend_usd:.4f}</td></tr>
+<tr><td>Active escalation</td><td>{s.active_escalation_rate * 100:.1f}%</td></tr>
+{saving_block}
+</table>
+<p style="color:#666">Saving is measured on observed traffic; not a guarantee for future.</p>
+</body></html>"""
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Aggregate the gateway event log.")
+    ap.add_argument("events", help="path to the gateway events JSONL")
+    ap.add_argument("--html", default="", help="also write an HTML dashboard here")
+    args = ap.parse_args(argv)
+
+    summary = summarize(load_events(args.events))
+    print(format_text(summary))
+    if args.html:
+        Path(args.html).write_text(format_html(summary), encoding="utf-8")
+        print(f"HTML dashboard written to {args.html}")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

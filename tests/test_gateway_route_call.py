@@ -196,6 +196,26 @@ def test_on_event_fires_accepted_and_escalated(tmp_path) -> None:
     assert ev_esc == ["escalated"]
 
 
+def test_cache_flag_forwarded_to_calls(tmp_path) -> None:
+    from agentfold.llm.types import LLMResponse, Usage
+
+    seen: list = []
+
+    class _Spy:
+        prices = None
+        spent_usd = 0.0
+
+        def call(self, **kw):
+            seen.append(kw.get("cache"))
+            return LLMResponse(text="ok", model=kw["model"], usage=Usage(output_tokens=1))
+
+    route_call(
+        _Spy(), system=None, messages=MSGS, has_tools=False, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=_confident, cache=True,
+    )
+    assert seen and all(c is True for c in seen)
+
+
 def test_heuristic_verifier_accepts_fake_answer(tmp_path) -> None:
     # Integration sanity: the real heuristic verifier trusts a normal (non-empty,
     # non-hedging) FakeLLM answer, so active mode returns cheap.

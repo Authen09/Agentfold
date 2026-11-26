@@ -12,7 +12,10 @@ of G0 is tested without the extra.
 
 from __future__ import annotations
 
+import json
 import logging
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request, Response
@@ -67,11 +70,34 @@ def _error(message: str, status: int, err_type: str) -> JSONResponse:
     return JSONResponse({"error": {"message": message, "type": err_type}}, status_code=status)
 
 
+def event_row(key: str, route: str, result: Any) -> dict[str, Any]:
+    """Structured per-request outcome for the events log / dashboard.
+
+    Carries costs + the routing decision only — never prompt content, and the API
+    key redacted to its last 4 chars.
+    """
+    row: dict[str, Any] = {
+        "ts": datetime.now(UTC).isoformat(),
+        "key": f"…{key[-4:]}" if key else "",
+        "route": route,
+        "mode": result.mode,
+        "tier": result.tier,
+        "escalated": result.escalated,
+        "cost_usd": round(result.cost_usd, 8),
+    }
+    if result.mode == "shadow" and result.would_be_saving_usd is not None:
+        row["would_be_tier"] = result.would_be_tier
+        row["would_be_cost_usd"] = round(result.would_be_cost_usd or 0.0, 8)
+        row["would_be_saving_usd"] = round(result.would_be_saving_usd, 8)
+    return row
+
+
 def create_app(
     config: GatewayConfig,
     client: Any,
     *,
     budget_store: BudgetStore | None = None,
+    events_log: str | Path | None = None,
 ) -> FastAPI:
     """Build the gateway app.
 
@@ -89,6 +115,18 @@ def create_app(
     """
     app = FastAPI(title="agentfold gateway", version="0")
     store: BudgetStore = budget_store or InMemoryBudgetStore()
+    events_path = Path(events_log) if events_log is not None else None
+    if events_path is not None:
+        events_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _write_event(key: str, route: str, result: Any) -> None:
+        if events_path is None:
+            return
+        try:
+            with events_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(event_row(key, route, result)) + "\n")
+        except OSError:  # a logging failure must never break the request
+            logger.exception("failed to write gateway event log")
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -151,6 +189,7 @@ def create_app(
                 tools=tools,
                 tool_choice=tool_choice,
                 force_full=force_full,
+                cache=route.cache,
                 on_event=_event_logger(suffix),
             )
         except BudgetRejected as exc:
@@ -180,6 +219,7 @@ def create_app(
             return _error("upstream provider error", 502, "upstream_error")
 
         store.add(key, result.cost_usd)
+        _write_event(key, keycfg.route, result)
         headers = {
             "x-agentfold-tier": result.tier,
             "x-agentfold-cost-usd": f"{result.cost_usd:.8f}",

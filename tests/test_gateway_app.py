@@ -118,6 +118,27 @@ def test_missing_auth_is_401(tmp_path) -> None:
     assert r.status_code == 401
 
 
+def test_events_log_written_with_routing_outcome(tmp_path) -> None:
+    import json
+
+    events = tmp_path / "events.jsonl"
+    budgeted = BudgetedClient(FakeLLM(), log_path=tmp_path / "g.jsonl", max_usd=100.0)
+    app = create_app(_config(), budgeted, events_log=events)
+    tc = TestClient(app)
+    tc.post("/v1/chat/completions", headers={"Authorization": f"Bearer {ACTIVE_KEY}"}, json=_body())
+    tc.post("/v1/chat/completions", headers={"Authorization": f"Bearer {SHADOW_KEY}"}, json=_body())
+
+    rows = [json.loads(line) for line in events.read_text().splitlines() if line.strip()]
+    assert len(rows) == 2
+    active, shadow = rows
+    assert active["mode"] == "active" and active["tier"] == "cheap"
+    assert active["key"].startswith("…")  # key redacted, not stored in full
+    assert "cost_usd" in active and "content" not in json.dumps(active)
+    # shadow row carries the would-be saving for the dashboard.
+    assert shadow["mode"] == "shadow"
+    assert "would_be_saving_usd" in shadow
+
+
 def test_malformed_messages_is_400_not_500(tmp_path) -> None:
     r = _client(tmp_path).post(
         "/v1/chat/completions",

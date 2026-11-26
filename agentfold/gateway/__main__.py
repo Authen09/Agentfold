@@ -67,7 +67,11 @@ def _build_provider(name: str) -> Any:
     raise ValueError(f"unknown provider {name!r} (known: anthropic, openai)")
 
 
-def build_app(config: GatewayConfig | None = None, client: Any = None) -> Any:
+def build_app(
+    config: GatewayConfig | None = None,
+    client: Any = None,
+    events_log: str | None = None,
+) -> Any:
     """Build the ASGI app. ``client`` is injectable for tests; the default wires a
     live ``BudgetedClient(MultiProvider(...))`` over the providers the config
     references (needs each provider's extra + key).
@@ -91,7 +95,7 @@ def build_app(config: GatewayConfig | None = None, client: Any = None) -> Any:
         providers = {name: _build_provider(name) for name in cfg.provider_names()}
         multi = MultiProvider(providers, cfg.model_providers(), default="anthropic")
         client = BudgetedClient(multi, prices=merged)  # reads AGENTFOLD_MAX_USD
-    return create_app(cfg, client)
+    return create_app(cfg, client, events_log=events_log)
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - serving loop
@@ -109,11 +113,12 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - serving lo
 
     load_dotenv()
     cfg = load_config(args.config) if args.config else build_default_config()
-    app = build_app(cfg)
+    events_log = os.environ.get("GATEWAY_EVENTS_LOG", "runs/gateway_events.jsonl")
+    app = build_app(cfg, events_log=events_log)
     routes = ", ".join(cfg.routes)
     print(
         f"agentfold gateway: http://{args.host}:{args.port}  "
-        f"routes=[{routes}]  keys={len(cfg.keys)}"
+        f"routes=[{routes}]  keys={len(cfg.keys)}  events={events_log}"
     )
     uvicorn.run(app, host=args.host, port=args.port)
     return 0
