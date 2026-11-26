@@ -38,6 +38,11 @@ openai = ["openai>=1.40"]
 # Graded reasoning benchmarks for the shared task-set harness (bench/tasksets.py).
 # Loaded lazily at runtime; offline tests monkeypatch the loader, so this stays optional.
 eval = ["datasets>=2.19"]
+# The routing gateway (agentfold/gateway/): an OpenAI-compatible proxy. The app
+# needs an ASGI framework + server; the pure core (translate/route_call/config/
+# budget) has no extra deps, and the app test importorskips fastapi so the suite
+# stays green without this extra.
+gateway = ["fastapi>=0.110", "uvicorn>=0.30"]
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
@@ -45,6 +50,9 @@ dev = [
     # Phase 2 importer + tracer tests run against a real LangGraph graph.
     # (Tests use importorskip, so they skip cleanly if it is absent.)
     "langgraph>=0.2",
+    # Gateway tests: FastAPI app + its TestClient (httpx). importorskipped when absent.
+    "fastapi>=0.110",
+    "httpx>=0.27",
 ]
 
 [project.scripts]

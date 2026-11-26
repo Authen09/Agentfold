@@ -1,0 +1,63 @@
+"""G0 config: parse routes + keys, resolve a key's route, strip provider prefix."""
+
+from __future__ import annotations
+
+import pytest
+
+from agentfold.gateway.config import GatewayConfig
+
+_RAW = {
+    "routes": {
+        "agentfold-auto": {
+            "cheap": "anthropic/claude-haiku-5-5",
+            "full": "anthropic/claude-sonnet-5-5",
+            "verifier": "binary",
+        },
+    },
+    "keys": {
+        "sk-agentfold-TEAM": {
+            "mode": "shadow",
+            "route": "agentfold-auto",
+            "monthly_cap_usd": 500,
+            "on_cap": "fail_open",
+        },
+    },
+}
+
+
+def test_from_dict_parses_routes_and_keys() -> None:
+    cfg = GatewayConfig.from_dict(_RAW)
+    route = cfg.routes["agentfold-auto"]
+    # provider prefix is stripped for the single-provider G0 (model id only).
+    assert route.cheap_model == "claude-haiku-5-5"
+    assert route.full_model == "claude-sonnet-5-5"
+    assert route.verifier == "binary"
+
+    key = cfg.keys["sk-agentfold-TEAM"]
+    assert key.mode == "shadow"
+    assert key.route == "agentfold-auto"
+    assert key.monthly_cap_usd == 500
+    assert key.on_cap == "fail_open"
+
+
+def test_defaults_applied() -> None:
+    cfg = GatewayConfig.from_dict(
+        {
+            "routes": {"r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5"}},
+            "keys": {"k": {"route": "r"}},
+        }
+    )
+    assert cfg.routes["r"].verifier == "heuristic"  # default
+    assert cfg.keys["k"].mode == "active"  # default
+    assert cfg.keys["k"].monthly_cap_usd is None
+    assert cfg.keys["k"].on_cap == "fail_open"
+
+
+def test_unknown_route_on_key_is_rejected() -> None:
+    with pytest.raises(ValueError, match="unknown route"):
+        GatewayConfig.from_dict(
+            {
+                "routes": {"r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5"}},
+                "keys": {"k": {"route": "does-not-exist"}},
+            }
+        )

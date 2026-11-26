@@ -1,0 +1,113 @@
+"""Pure translation between the OpenAI chat API and agentfold's internal types.
+
+No network, no provider — just request/response reshaping, so it is fully unit
+tested. Mirrors the message-flattening already done in ``budget/smol_model.py``.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from typing import Any
+
+from agentfold.llm.types import LLMResponse, Message
+
+# OpenAI roles that carry the system prompt vs. the chat turns.
+_SYSTEM_ROLES = {"system", "developer"}
+_ASSISTANT_ROLES = {"assistant"}
+# Roles that signal a tool/function turn (no final answer to verify -> passthrough).
+_TOOL_ROLES = {"tool", "function"}
+
+
+def _flatten_content(content: Any) -> str:
+    """Flatten OpenAI message content (str or list of parts) to plain text."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, (list, tuple)):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, dict):
+                if block.get("type", "text") == "text" and block.get("text"):
+                    parts.append(str(block["text"]))
+            elif block is not None:
+                parts.append(str(block))
+        return "\n".join(parts)
+    return str(content)
+
+
+def openai_to_internal(
+    body: dict[str, Any],
+) -> tuple[str | None, list[Message], bool, str, bool]:
+    """Parse an OpenAI ``/v1/chat/completions`` body.
+
+    Returns ``(system, messages, has_tools, model_alias, stream)``:
+      - ``system``: the concatenated system/developer prompts, or ``None``;
+      - ``messages``: user/assistant turns as internal ``Message`` dicts;
+      - ``has_tools``: the request declares tools/functions or contains a tool
+        turn (the gateway passes these straight to full — nothing to verify);
+      - ``model_alias``: the ``model`` field (a gateway route alias);
+      - ``stream``: whether the client asked for a streamed response.
+    """
+    raw_messages = body.get("messages") or []
+    system_parts: list[str] = []
+    turns: list[Message] = []
+    has_tool_turn = False
+
+    for msg in raw_messages:
+        role = str(msg.get("role", "user")).lower().strip()
+        text = _flatten_content(msg.get("content"))
+        if role in _TOOL_ROLES:
+            has_tool_turn = True
+            continue
+        if role in _SYSTEM_ROLES:
+            if text:
+                system_parts.append(text)
+            continue
+        norm = "assistant" if role in _ASSISTANT_ROLES else "user"
+        turns.append({"role": norm, "content": text})
+
+    has_tools = bool(body.get("tools") or body.get("functions")) or has_tool_turn
+    system = "\n".join(system_parts) if system_parts else None
+    alias = str(body.get("model", ""))
+    stream = bool(body.get("stream", False))
+    return system, turns, has_tools, alias, stream
+
+
+def internal_to_openai(
+    resp: LLMResponse,
+    *,
+    model: str,
+    request_id: str | None = None,
+    created: int | None = None,
+    finish_reason: str = "stop",
+) -> dict[str, Any]:
+    """Render an ``LLMResponse`` as an OpenAI ``chat.completion`` object.
+
+    ``model`` is the alias the client sent (echoed back, OpenAI-style). Usage maps
+    agentfold's token classes to OpenAI's: ``prompt_tokens`` counts all input
+    tokens (including cache reads/writes), ``completion_tokens`` the output.
+    """
+    rid = request_id or f"chatcmpl-{uuid.uuid4().hex}"
+    ts = created if created is not None else int(time.time())
+    prompt_tokens = resp.usage.total_input
+    completion_tokens = resp.usage.output_tokens
+    return {
+        "id": rid,
+        "object": "chat.completion",
+        "created": ts,
+        "model": model,
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": resp.text},
+                "finish_reason": finish_reason,
+            }
+        ],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        },
+    }

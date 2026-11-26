@@ -1,0 +1,145 @@
+"""G0 route_call: the per-call cascade + shadow mode + tool/budget guards (FakeLLM)."""
+
+from __future__ import annotations
+
+import pytest
+
+from agentfold.gateway.route_call import BudgetRejected, route_call
+from agentfold.llm.client import BudgetedClient
+from agentfold.llm.fake import FakeLLM
+from agentfold.route.verifier import Verdict, make_heuristic_verifier
+
+CHEAP = "claude-haiku-5-5"
+FULL = "claude-sonnet-5-5"
+MSGS = [{"role": "user", "content": "what is 2+2?"}]
+
+
+def _client(tmp_path):
+    return BudgetedClient(FakeLLM(), log_path=tmp_path / "g.jsonl", max_usd=100.0)
+
+
+def _confident(_q, _a):  # verifier stub: always trust cheap
+    return Verdict(True, "stub-ok")
+
+
+def _unsure(_q, _a):  # verifier stub: never trust cheap
+    return Verdict(False, "stub-no")
+
+
+def test_active_confident_returns_cheap_no_escalation(tmp_path) -> None:
+    client = _client(tmp_path)
+    res = route_call(
+        client, system=None, messages=MSGS, has_tools=False, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=_confident,
+    )
+    assert res.tier == "cheap"
+    assert res.escalated is False
+    assert res.mode == "active"
+    assert CHEAP in res.response.model
+    assert client.n_calls == 1  # only the cheap tier ran
+
+
+def test_active_unsure_escalates_to_full(tmp_path) -> None:
+    client = _client(tmp_path)
+    res = route_call(
+        client, system=None, messages=MSGS, has_tools=False, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=_unsure,
+    )
+    assert res.tier == "full"
+    assert res.escalated is True
+    assert FULL in res.response.model
+    assert client.n_calls == 2  # cheap, then full
+
+
+def test_tools_passthrough_to_full(tmp_path) -> None:
+    client = _client(tmp_path)
+    res = route_call(
+        client, system=None, messages=MSGS, has_tools=True, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=_confident,
+    )
+    assert res.tier == "full"
+    assert res.escalated is False
+    assert "tools" in res.reason
+    assert client.n_calls == 1  # straight to full, no cheap/verify
+
+
+def test_shadow_returns_full_but_records_would_be_cheap(tmp_path) -> None:
+    client = _client(tmp_path)
+    res = route_call(
+        client, system=None, messages=MSGS, has_tools=False, mode="shadow",
+        cheap_model=CHEAP, full_model=FULL, verifier=_confident,
+    )
+    # The caller always receives FULL (quality never at risk in shadow).
+    assert res.tier == "full"
+    assert FULL in res.response.model
+    # ...but cheap + verify + full all ran, and the would-be cascade is recorded.
+    assert client.n_calls == 2  # cheap + full (heuristic-stub verifier is free)
+    assert res.would_be_tier == "cheap"
+    assert res.would_be_cost_usd is not None
+    # Would-be saving vs always-full is positive when cheap would have been accepted.
+    assert res.would_be_saving_usd is not None and res.would_be_saving_usd > 0
+
+
+def test_shadow_would_escalate_has_zero_saving(tmp_path) -> None:
+    client = _client(tmp_path)
+    res = route_call(
+        client, system=None, messages=MSGS, has_tools=False, mode="shadow",
+        cheap_model=CHEAP, full_model=FULL, verifier=_unsure,
+    )
+    assert res.tier == "full"
+    assert res.would_be_tier == "full"
+    # If the cascade would have escalated anyway, it would have spent cheap+verify
+    # ON TOP of full -> no saving (indeed a small loss). Never claimed as a gain.
+    assert res.would_be_saving_usd is not None and res.would_be_saving_usd <= 0
+
+
+def test_budget_exhausted_reject_raises(tmp_path) -> None:
+    client = _client(tmp_path)
+    with pytest.raises(BudgetRejected):
+        route_call(
+            client, system=None, messages=MSGS, has_tools=False, mode="active",
+            cheap_model=CHEAP, full_model=FULL, verifier=_confident,
+            budget_exhausted=True, on_cap="reject",
+        )
+    assert client.n_calls == 0  # nothing spent on a rejected request
+
+
+def test_budget_exhausted_fail_open_uses_full(tmp_path) -> None:
+    client = _client(tmp_path)
+    res = route_call(
+        client, system=None, messages=MSGS, has_tools=False, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=_confident,
+        budget_exhausted=True, on_cap="fail_open",
+    )
+    assert res.tier == "full"
+    assert "budget" in res.reason
+    assert client.n_calls == 1
+
+
+def test_verifier_error_fails_open_to_full(tmp_path) -> None:
+    client = _client(tmp_path)
+
+    def boom(_q, _a):
+        raise RuntimeError("verifier down")
+
+    res = route_call(
+        client, system=None, messages=MSGS, has_tools=False, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=boom,
+    )
+    # Correctness-first: a verifier error escalates to full, never drops the request.
+    assert res.tier == "full"
+    assert res.escalated is True
+    assert "verifier-error" in res.reason
+    assert client.n_calls == 2
+
+
+def test_heuristic_verifier_accepts_fake_answer(tmp_path) -> None:
+    # Integration sanity: the real heuristic verifier trusts a normal (non-empty,
+    # non-hedging) FakeLLM answer, so active mode returns cheap.
+    client = _client(tmp_path)
+    res = route_call(
+        client, system=None, messages=MSGS, has_tools=False, mode="active",
+        cheap_model=CHEAP, full_model=FULL, verifier=make_heuristic_verifier(),
+    )
+    assert res.tier == "cheap"
+    assert client.n_calls == 1
