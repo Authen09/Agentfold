@@ -11,6 +11,7 @@ Cross-provider routing (keeping the provider) is G2.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -79,6 +80,7 @@ class KeyConfig:
     # routing (more full) if agreement drops below it. None = no floor.
     min_agreement: float | None = None
     monitor_sample: float = 0.1  # fraction of active requests sampled to measure agreement
+    rpm: int = 0  # requests/minute rate limit (0 = unlimited)
 
 
 @dataclass
@@ -86,6 +88,23 @@ class GatewayConfig:
     routes: dict[str, RouteConfig]
     keys: dict[str, KeyConfig]
     prices: dict[str, ModelPrice] = field(default_factory=dict)
+
+    def lookup_key(self, bearer: str) -> tuple[str, KeyConfig] | None:
+        """Resolve an incoming bearer to (key_id, KeyConfig).
+
+        Matches a plaintext key directly, or a hashed key stored as
+        ``"sha256:<hex>"`` (so the config need not hold plaintext keys at rest).
+        Returns the config's key id (the stable id used for budget/events), not
+        the raw bearer.
+        """
+        kc = self.keys.get(bearer)
+        if kc is not None:
+            return bearer, kc
+        hashed = "sha256:" + hashlib.sha256(bearer.encode("utf-8")).hexdigest()
+        kc = self.keys.get(hashed)
+        if kc is not None:
+            return hashed, kc
+        return None
 
     def model_providers(self) -> dict[str, str]:
         """{model_id: provider_name} across all routes (for MultiProvider)."""
@@ -200,6 +219,7 @@ class GatewayConfig:
                 stream_passthrough=bool(k.get("stream_passthrough", False)),
                 min_agreement=float(min_agreement) if min_agreement is not None else None,
                 monitor_sample=monitor_sample,
+                rpm=int(k.get("rpm", 0)),
             )
 
         return cls(routes=routes, keys=keys, prices=prices)

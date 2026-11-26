@@ -72,6 +72,7 @@ def build_app(
     client: Any = None,
     events_log: str | None = None,
     budget_db: str | None = None,
+    events_max_bytes: int = 0,
 ) -> Any:
     """Build the ASGI app. ``client`` is injectable for tests; the default wires a
     live ``BudgetedClient(MultiProvider(...))`` over the providers the config
@@ -101,7 +102,10 @@ def build_app(
         from agentfold.gateway.budget_store import SqliteBudgetStore
 
         store = SqliteBudgetStore(budget_db)
-    return create_app(cfg, client, events_log=events_log, budget_store=store)
+    return create_app(
+        cfg, client, events_log=events_log, budget_store=store,
+        events_max_bytes=events_max_bytes,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - serving loop
@@ -121,7 +125,10 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - serving lo
     cfg = load_config(args.config) if args.config else build_default_config()
     events_log = os.environ.get("GATEWAY_EVENTS_LOG", "runs/gateway_events.jsonl")
     budget_db = os.environ.get("GATEWAY_BUDGET_DB")  # persistent per-key caps if set
-    app = build_app(cfg, events_log=events_log, budget_db=budget_db)
+    events_max_bytes = int(os.environ.get("GATEWAY_EVENTS_MAX_BYTES", "0"))  # 0 = no rotation
+    app = build_app(
+        cfg, events_log=events_log, budget_db=budget_db, events_max_bytes=events_max_bytes
+    )
     routes = ", ".join(cfg.routes)
     print(
         f"agentfold gateway: http://{args.host}:{args.port}  "

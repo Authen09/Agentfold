@@ -32,6 +32,7 @@ from agentfold.gateway.agreement import (
 from agentfold.gateway.budget_store import BudgetStore, InMemoryBudgetStore
 from agentfold.gateway.config import GatewayConfig, RouteConfig
 from agentfold.gateway.controller import QualityController
+from agentfold.gateway.ratelimit import RateLimiter
 from agentfold.gateway.route_call import BudgetRejected, route_call
 from agentfold.gateway.stream import sse_stream
 from agentfold.gateway.translate import (
@@ -128,6 +129,7 @@ def create_app(
     *,
     budget_store: BudgetStore | None = None,
     events_log: str | Path | None = None,
+    events_max_bytes: int = 0,
 ) -> FastAPI:
     """Build the gateway app.
 
@@ -145,6 +147,7 @@ def create_app(
     """
     app = FastAPI(title="agentfold gateway", version="0")
     store: BudgetStore = budget_store or InMemoryBudgetStore()
+    limiter = RateLimiter()
     rng = random.Random()
     # Per-key quality controllers for active keys that set an agreement floor.
     controllers: dict[str, QualityController] = {
@@ -157,37 +160,43 @@ def create_app(
         events_path.parent.mkdir(parents=True, exist_ok=True)
     events_lock = threading.Lock()  # serialize appends across the thread pool
 
-    def _write_event(key: str, route: str, verifier: str, result: Any) -> None:
+    def _append_event(row: dict[str, Any]) -> None:
+        """Append one JSON row to the events log, with size-based rotation.
+
+        When the file exceeds ``events_max_bytes`` (if set), it is rotated to
+        ``<path>.1`` (previous .1 overwritten) before the write, so the live log
+        never grows unbounded. Serialized by a lock; never breaks the request."""
         if events_path is None:
             return
         try:
-            line = json.dumps(event_row(key, route, verifier, result)) + "\n"
-            with events_lock, events_path.open("a", encoding="utf-8") as fh:
-                fh.write(line)
+            line = json.dumps(row) + "\n"
+            with events_lock:
+                if events_max_bytes and events_path.exists() \
+                        and events_path.stat().st_size >= events_max_bytes:
+                    events_path.replace(events_path.with_suffix(events_path.suffix + ".1"))
+                with events_path.open("a", encoding="utf-8") as fh:
+                    fh.write(line)
         except OSError:  # a logging failure must never break the request
             logger.exception("failed to write gateway event log")
 
-    def _write_error(key: str, route: str | None, status: int, err_type: str) -> None:
+    def _write_event(keyid: str, route: str, verifier: str, result: Any) -> None:
+        _append_event(event_row(keyid, route, verifier, result))
+
+    def _write_error(keyid: str, route: str | None, status: int, err_type: str) -> None:
         """Log a failed/rejected request so the dashboard sees errors, not only
-        successes. No prompt content; key redacted."""
-        if events_path is None:
-            return
-        row = {
-            "ts": datetime.now(UTC).isoformat(),
-            "key": f"…{key[-4:]}" if key else "",
-            "route": route,
-            "mode": "error",
-            "tier": "error",
-            "status": status,
-            "error_type": err_type,
-            "cost_usd": 0.0,
-        }
-        try:
-            line = json.dumps(row) + "\n"
-            with events_lock, events_path.open("a", encoding="utf-8") as fh:
-                fh.write(line)
-        except OSError:
-            logger.exception("failed to write gateway error event")
+        successes. No prompt content; key id redacted."""
+        _append_event(
+            {
+                "ts": datetime.now(UTC).isoformat(),
+                "key": f"…{keyid[-4:]}" if keyid else "",
+                "route": route,
+                "mode": "error",
+                "tier": "error",
+                "status": status,
+                "error_type": err_type,
+                "cost_usd": 0.0,
+            }
+        )
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -203,15 +212,24 @@ def create_app(
 
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request) -> Response:
-        key = _bearer(request)
-        keycfg = config.keys.get(key)
+        bearer = _bearer(request)
+        match = config.lookup_key(bearer)
+        if match is None:
+            _write_error("unknown", None, 401, "authentication_error")
+            return _error("invalid API key", 401, "authentication_error")
+        # `key` is the stable config key id (plaintext, or "sha256:..." for a
+        # hashed key) — used for budget, rate limit, controller, and logging. The
+        # raw bearer is never used as a store key or logged.
+        key, keycfg = match
 
         def fail(msg: str, status: int, etype: str) -> JSONResponse:
-            _write_error(key, keycfg.route if keycfg else None, status, etype)
+            _write_error(key, keycfg.route, status, etype)
             return _error(msg, status, etype)
 
-        if keycfg is None:
-            return fail("invalid API key", 401, "authentication_error")
+        # Per-key rate limit (429 when the token bucket is empty).
+        if not limiter.allow(key, keycfg.rpm):
+            logger.warning("gateway 429 key=…%s rate limited", key[-4:])
+            return fail("rate limit exceeded", 429, "rate_limit_exceeded")
 
         try:
             body = await request.json()

@@ -179,6 +179,65 @@ def test_active_quality_floor_monitors_agreement(tmp_path) -> None:
     assert all("monitored_agree" in r for r in rows)
 
 
+def test_hashed_key_authenticates(tmp_path) -> None:
+    import hashlib
+
+    bearer = "sk-secret-123"
+    hashed = "sha256:" + hashlib.sha256(bearer.encode()).hexdigest()
+    cfg = GatewayConfig.from_dict(
+        {
+            "routes": {"agentfold-auto": {"cheap": "claude-haiku-5-5",
+                                          "full": "claude-sonnet-5-5"}},
+            "keys": {hashed: {"mode": "active", "route": "agentfold-auto"}},  # no plaintext at rest
+        }
+    )
+    budgeted = BudgetedClient(FakeLLM(), log_path=tmp_path / "g.jsonl", max_usd=100.0)
+    tc = TestClient(create_app(cfg, budgeted))
+    r = tc.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {bearer}"},  # raw key; config holds only the hash
+        json=_body(),
+    )
+    assert r.status_code == 200
+    r2 = tc.post(
+        "/v1/chat/completions", headers={"Authorization": "Bearer wrong"}, json=_body()
+    )
+    assert r2.status_code == 401
+
+
+def test_rate_limit_returns_429(tmp_path) -> None:
+    cfg = GatewayConfig.from_dict(
+        {
+            "routes": {"agentfold-auto": {"cheap": "claude-haiku-5-5",
+                                          "full": "claude-sonnet-5-5"}},
+            "keys": {"sk-rl": {"mode": "active", "route": "agentfold-auto", "rpm": 2}},
+        }
+    )
+    budgeted = BudgetedClient(FakeLLM(), log_path=tmp_path / "g.jsonl", max_usd=100.0)
+    tc = TestClient(create_app(cfg, budgeted))
+    hdr = {"Authorization": "Bearer sk-rl"}
+    codes = [tc.post("/v1/chat/completions", headers=hdr, json=_body()).status_code
+             for _ in range(4)]
+    # burst of 2 allowed, then 429s.
+    assert codes[:2] == [200, 200]
+    assert 429 in codes[2:]
+
+
+def test_event_log_rotates_at_size_cap(tmp_path) -> None:
+    events = tmp_path / "e.jsonl"
+    budgeted = BudgetedClient(FakeLLM(), log_path=tmp_path / "g.jsonl", max_usd=100.0)
+    # Tiny cap forces a rotation after the first row.
+    tc = TestClient(create_app(_config(), budgeted, events_log=events, events_max_bytes=50))
+    for _ in range(3):
+        tc.post("/v1/chat/completions", headers={"Authorization": f"Bearer {ACTIVE_KEY}"},
+                json=_body())
+    # the rotated file exists, and the live file holds only the most recent row
+    # (not the full history) -> the live log is bounded.
+    assert (tmp_path / "e.jsonl.1").exists()
+    live_lines = [line for line in events.read_text().splitlines() if line.strip()]
+    assert len(live_lines) == 1
+
+
 def test_errors_are_logged_as_events(tmp_path) -> None:
     import json
 
