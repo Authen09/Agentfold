@@ -74,6 +74,42 @@ def load_events(path: str | Path) -> list[dict[str, Any]]:
     return rows
 
 
+def filter_events(
+    rows: list[dict[str, Any]],
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    route: str | None = None,
+    key: str | None = None,
+) -> list[dict[str, Any]]:
+    """Filter event rows by ISO-timestamp window, route, and/or key suffix.
+
+    ``since``/``until`` are ISO-8601 strings compared lexically (valid for UTC
+    ISO timestamps). ``key`` matches the redacted key's trailing chars.
+    """
+    def keep(r: dict[str, Any]) -> bool:
+        ts = str(r.get("ts", ""))
+        if since and ts < since:
+            return False
+        if until and ts > until:
+            return False
+        if route is not None and r.get("route") != route:
+            return False
+        if key is not None and not str(r.get("key", "")).endswith(key):
+            return False
+        return True
+
+    return [r for r in rows if keep(r)]
+
+
+def summarize_by_key(rows: list[dict[str, Any]]) -> dict[str, DashboardSummary]:
+    """One summary per API key (tenant), for a multi-tenant breakdown."""
+    by: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        by.setdefault(str(r.get("key", "?")), []).append(r)
+    return {k: summarize(v) for k, v in sorted(by.items())}
+
+
 def summarize(rows: list[dict[str, Any]]) -> DashboardSummary:
     n_active = n_shadow = cheap = full = active_full = 0
     spend = 0.0
@@ -239,13 +275,27 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Aggregate the gateway event log.")
     ap.add_argument("events", help="path to the gateway events JSONL")
     ap.add_argument("--html", default="", help="also write an HTML dashboard here")
+    ap.add_argument("--since", default=None, help="only events at/after this ISO timestamp")
+    ap.add_argument("--until", default=None, help="only events at/before this ISO timestamp")
+    ap.add_argument("--route", default=None, help="only this route")
+    ap.add_argument("--key", default=None, help="only this key (match trailing chars)")
+    ap.add_argument("--by-key", action="store_true", help="per-key (tenant) breakdown")
     args = ap.parse_args(argv)
 
-    summary = summarize(load_events(args.events))
-    print(format_text(summary))
-    if args.html:
-        Path(args.html).write_text(format_html(summary), encoding="utf-8")
-        print(f"HTML dashboard written to {args.html}")
+    rows = filter_events(
+        load_events(args.events),
+        since=args.since, until=args.until, route=args.route, key=args.key,
+    )
+    if args.by_key:
+        for k, s in summarize_by_key(rows).items():
+            print(f"\n### key {k}")
+            print(format_text(s))
+    else:
+        summary = summarize(rows)
+        print(format_text(summary))
+        if args.html:
+            Path(args.html).write_text(format_html(summary), encoding="utf-8")
+            print(f"HTML dashboard written to {args.html}")
     return 0
 
 

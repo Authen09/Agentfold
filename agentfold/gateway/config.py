@@ -162,6 +162,12 @@ class GatewayConfig:
             # A quality floor is useless unless its route measures agreement AND the
             # key samples some traffic — refuse the silent no-op.
             if min_agreement is not None:
+                if mode != "active":
+                    raise ValueError(
+                        f"key {key!r}: min_agreement only applies to active-mode keys "
+                        "(a shadow key already measures agreement; there is nothing to "
+                        "auto-tighten)"
+                    )
                 if routes[route].agreement == "off":
                     raise ValueError(
                         f"key {key!r} sets min_agreement but route {route!r} has "

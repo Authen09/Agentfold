@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from agentfold.gateway.dashboard import (
+    filter_events,
     format_html,
     format_text,
     load_events,
     summarize,
+    summarize_by_key,
 )
 
 _ROWS = [
@@ -117,6 +119,35 @@ def test_format_text_and_html_smoke() -> None:
     assert "savings dashboard" in text and "SAVING" in text
     html = format_html(s)
     assert html.startswith("<!doctype html>") and "agentfold gateway" in html
+
+
+_MULTI = [
+    {"ts": "2026-11-27T10:00:00+00:00", "key": "…aaaa", "route": "r1",
+     "mode": "active", "tier": "cheap", "cost_usd": 0.001, "status": 200},
+    {"ts": "2026-11-27T12:00:00+00:00", "key": "…bbbb", "route": "r2",
+     "mode": "active", "tier": "full", "cost_usd": 0.01, "status": 200},
+    {"ts": "2026-11-28T09:00:00+00:00", "key": "…aaaa", "route": "r1",
+     "mode": "error", "tier": "error", "status": 401},
+]
+
+
+def test_filter_by_time_window() -> None:
+    out = filter_events(
+        _MULTI, since="2026-11-27T11:00:00+00:00", until="2026-11-28T00:00:00+00:00"
+    )
+    assert len(out) == 1 and out[0]["key"] == "…bbbb"
+
+
+def test_filter_by_route_and_key() -> None:
+    assert len(filter_events(_MULTI, route="r1")) == 2
+    assert len(filter_events(_MULTI, key="aaaa")) == 2
+
+
+def test_summarize_by_key() -> None:
+    by = summarize_by_key(_MULTI)
+    assert set(by) == {"…aaaa", "…bbbb"}
+    assert by["…aaaa"].n_errors == 1  # the 401 belongs to aaaa
+    assert by["…bbbb"].full_count == 1
 
 
 def test_load_events_roundtrip(tmp_path) -> None:

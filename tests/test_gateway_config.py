@@ -147,6 +147,17 @@ def test_floor_requires_agreement_judge_on() -> None:
         )
 
 
+def test_floor_rejected_on_shadow_key() -> None:
+    # B4: min_agreement on a shadow key is a silent no-op -> rejected.
+    with pytest.raises(ValueError, match="active-mode"):
+        GatewayConfig.from_dict(
+            {
+                "routes": {"r": {"cheap": "claude-haiku-5-5", "full": "claude-sonnet-5-5"}},
+                "keys": {"k": {"route": "r", "mode": "shadow", "min_agreement": 0.9}},
+            }
+        )
+
+
 def test_floor_requires_nonzero_monitor_sample() -> None:
     with pytest.raises(ValueError, match="monitor_sample is 0"):
         GatewayConfig.from_dict(
