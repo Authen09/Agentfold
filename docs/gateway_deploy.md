@@ -71,10 +71,14 @@ or `gemini/…`. Gemini goes through Google's OpenAI-compatible endpoint and nee
 `0` and it's a $0 cheap tier). Example cross-provider route:
 ```json
 "routes": { "agentfold-auto": {
-  "cheap": "gemini/gemini-2.5-flash", "full": "anthropic/claude-sonnet-5-5",
+  "cheap": "gemini/gemini-flash-lite-latest", "full": "anthropic/claude-sonnet-5-5",
   "verifier": "binary", "agreement": "heuristic" } },
-"prices": { "gemini-2.5-flash": { "input": 0.0, "output": 0.0 } }
+"prices": { "gemini-flash-lite-latest": { "input": 0.0, "output": 0.0 } }
 ```
+Use a model id your key actually serves — availability varies by key/tier. List
+them with the OpenAI-compatible endpoint (ids come back prefixed `models/`; the
+bare alias like `gemini-flash-lite-latest` also works):
+`OpenAI(base_url="https://generativelanguage.googleapis.com/v1beta/openai/", api_key=…).models.list()`.
 
 ## 3. Keys at rest (hashing)
 Store keys as `sha256:<hex>` so the config file holds no plaintext:
