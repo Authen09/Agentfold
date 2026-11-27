@@ -179,6 +179,22 @@ def test_monitor_sample_range_validated() -> None:
         )
 
 
+def test_gemini_provider_route_parses() -> None:
+    cfg = GatewayConfig.from_dict(
+        {
+            "routes": {
+                "mix": {"cheap": "gemini/gemini-2.5-flash", "full": "anthropic/claude-sonnet-5-5"}
+            },
+            "keys": {"k": {"route": "mix"}},
+            "prices": {"gemini-2.5-flash": {"input": 0.0, "output": 0.0}},  # free tier -> $0
+        }
+    )
+    route = cfg.routes["mix"]
+    assert (route.cheap_provider, route.cheap_model) == ("gemini", "gemini-2.5-flash")
+    assert "gemini" in cfg.provider_names()
+    assert cfg.model_providers()["gemini-2.5-flash"] == "gemini"
+
+
 def test_agreement_model_defaults_and_validates() -> None:
     cfg = GatewayConfig.from_dict(
         {

@@ -65,6 +65,17 @@ OpenAI(base_url="http://your-host:8000/v1", api_key="<a gateway key>")
 Every model a route references **must** have a price (built-in Claude prices, or a
 `prices` entry) — the gateway refuses to start otherwise (it will not mis-price).
 
+**Providers.** Prefix a model with its provider: `anthropic/…` (default), `openai/…`,
+or `gemini/…`. Gemini goes through Google's OpenAI-compatible endpoint and needs
+`GEMINI_API_KEY` (a free-tier key from Google AI Studio works — set its `prices` to
+`0` and it's a $0 cheap tier). Example cross-provider route:
+```json
+"routes": { "agentfold-auto": {
+  "cheap": "gemini/gemini-2.5-flash", "full": "anthropic/claude-sonnet-5-5",
+  "verifier": "binary", "agreement": "heuristic" } },
+"prices": { "gemini-2.5-flash": { "input": 0.0, "output": 0.0 } }
+```
+
 ## 3. Keys at rest (hashing)
 Store keys as `sha256:<hex>` so the config file holds no plaintext:
 ```bash
@@ -86,7 +97,7 @@ gw.example.com {
 ## 5. Knobs
 | Env | Meaning |
 |---|---|
-| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | provider keys (never logged) |
+| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` | provider keys (never logged) |
 | `AGENTFOLD_MAX_USD` | process-wide spend backstop; set high and rely on per-key caps |
 | `GATEWAY_BUDGET_DB` | SQLite path for per-key caps that survive restart |
 | `GATEWAY_EVENTS_LOG` | per-request event log (feeds the dashboard) |

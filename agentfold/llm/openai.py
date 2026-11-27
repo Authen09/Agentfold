@@ -30,6 +30,8 @@ class OpenAIProvider:
         timeout: float = 120.0,
         max_retries: int = 4,
         client: Any = None,
+        base_url: str | None = None,
+        api_key: str | None = None,
     ) -> None:
         self.max_tokens = max_tokens
         self.timeout = timeout
@@ -39,7 +41,15 @@ class OpenAIProvider:
         else:
             import openai  # lazy: only needed for a live provider
 
-            self._client = openai.OpenAI(timeout=timeout, max_retries=max_retries)
+            # base_url/api_key let this adapter talk to ANY OpenAI-compatible
+            # endpoint (Gemini's compat API, Ollama, Groq, OpenRouter, …), not
+            # just api.openai.com. Omitted -> the SDK's defaults (OpenAI + env key).
+            kwargs: dict[str, Any] = {"timeout": timeout, "max_retries": max_retries}
+            if base_url:
+                kwargs["base_url"] = base_url
+            if api_key:
+                kwargs["api_key"] = api_key
+            self._client = openai.OpenAI(**kwargs)
 
     def complete(
         self,

@@ -64,7 +64,11 @@ def _build_provider(name: str) -> Any:
         from agentfold.llm.openai import OpenAIProvider
 
         return OpenAIProvider()
-    raise ValueError(f"unknown provider {name!r} (known: anthropic, openai)")
+    if name == "gemini":
+        from agentfold.llm.gemini import GeminiProvider
+
+        return GeminiProvider()
+    raise ValueError(f"unknown provider {name!r} (known: anthropic, openai, gemini)")
 
 
 def build_app(
