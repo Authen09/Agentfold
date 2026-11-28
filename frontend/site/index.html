@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>agentfold — cut LLM workflow costs, and measure whether quality held</title>
+  <meta name="description" content="agentfold is an open-source cost-optimisation tool for LLM and multi-agent workflows. Compile, route, and measure quality with an independent judge — including where it fails.">
+  <meta name="theme-color" content="#fafaf7">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2315171b'/%3E%3Cpath d='M9 22V10h9M9 16h7' stroke='%2334d399' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <style type="text/tailwindcss">
+    @theme {
+      --color-paper: #fafaf7;
+      --color-ink: #15171b;
+      --color-muted: #4a515e;
+      --color-line: #e2e0d8;
+      --color-accent: #0d6b59;
+      --color-accent-dark: #094e41;
+      --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    }
+  </style>
+  <link rel="stylesheet" href="styles.css">
+  <script src="script.js" defer></script>
+</head>
+<body class="bg-paper text-ink font-sans antialiased">
+  <a href="#main" class="skip-link">Skip to content</a>
+
+  <!-- ============ Navbar ============ -->
+  <header class="sticky top-0 z-50 border-b border-line bg-paper/90 backdrop-blur supports-[backdrop-filter]:bg-paper/80">
+    <nav class="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6" aria-label="Primary">
+      <a href="#top" class="flex items-center gap-2 rounded-md text-lg font-bold tracking-tight">
+        <span class="grid h-7 w-7 place-items-center rounded-md bg-ink font-mono text-sm text-emerald-300" aria-hidden="true">af</span>
+        agentfold
+      </a>
+
+      <ul class="hidden items-center gap-1 md:flex">
+        <li><a href="#results" class="nav-link">Results</a></li>
+        <li><a href="#how" class="nav-link">How it works</a></li>
+        <li><a href="#audit" class="ml-2 inline-flex items-center rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white hover:bg-black">Get an audit</a></li>
+      </ul>
+
+      <button id="menu-button" type="button"
+        class="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-line text-ink hover:bg-white md:hidden"
+        aria-controls="mobile-menu" aria-expanded="false" aria-label="Open menu">
+        <svg data-icon="open" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <svg data-icon="close" class="hidden h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </nav>
+
+    <div id="mobile-menu" class="border-t border-line bg-paper md:hidden" hidden>
+      <ul class="mx-auto flex max-w-6xl flex-col gap-1 px-4 py-3">
+        <li><a href="#results" class="mobile-link">Results</a></li>
+        <li><a href="#how" class="mobile-link">How it works</a></li>
+        <li><a href="#audit" class="mobile-link font-semibold text-accent">Get an audit</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ============ Hero ============ -->
+    <section id="top" class="hero-bg border-b border-line">
+      <div class="mx-auto grid max-w-6xl gap-12 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-[1.15fr_1fr] lg:items-center lg:py-24">
+        <div>
+          <p class="inline-flex items-center gap-2 rounded-full border border-line bg-white px-3 py-1 text-xs font-medium text-muted">
+            <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span>
+            <span>Open source · Apache-2.0<span class="hidden sm:inline"> · LLM &amp; multi-agent workflows</span></span>
+          </p>
+          <h1 class="mt-6 text-4xl font-bold leading-[1.08] tracking-tight text-balance sm:text-5xl lg:text-[3.4rem]">
+            Cut what your agents cost — <span class="text-accent">and measure whether quality held.</span>
+          </h1>
+          <p class="mt-6 max-w-[60ch] text-lg leading-relaxed text-muted">
+            agentfold is an open-source tool that lowers the cost of running LLM and multi-agent workflows by compiling steps into one cached conversation and routing calls to cheaper models only when it's safe.
+            Every saving is checked against an independent quality judge, and we publish where it fails as prominently as where it works.
+          </p>
+          <div class="mt-8 flex flex-col gap-3 sm:flex-row">
+            <a href="#results" class="btn-primary">See the results</a>
+            <a href="#audit" class="btn-secondary">Get a free audit</a>
+          </div>
+
+          <dl class="mt-12 grid max-w-xl grid-cols-2 gap-x-8 gap-y-6 border-t border-line pt-8">
+            <div>
+              <dt class="sr-only">Workflows cheaper when compiled</dt>
+              <dd class="whitespace-nowrap font-mono text-3xl font-semibold">9 of 10</dd>
+              <dd class="mt-1 text-sm text-muted">workflows cost less to run compiled</dd>
+            </div>
+            <div>
+              <dt class="sr-only">Average input-cost saving</dt>
+              <dd class="whitespace-nowrap font-mono text-3xl font-semibold">≈30%</dd>
+              <dd class="mt-1 text-sm text-muted">average input-cost saving</dd>
+            </div>
+            <div>
+              <dt class="sr-only">Workflows judged better compiled</dt>
+              <dd class="whitespace-nowrap font-mono text-3xl font-semibold text-emerald-800">3 of 10</dd>
+              <dd class="mt-1 text-sm text-muted">judged better compiled by the independent judge</dd>
+            </div>
+            <div>
+              <dt class="sr-only">Workflows clearly worse compiled</dt>
+              <dd class="whitespace-nowrap font-mono text-3xl font-semibold text-red-800">4 of 10</dd>
+              <dd class="mt-1 text-sm text-muted">clearly worse compiled — shown below, not hidden</dd>
+            </div>
+          </dl>
+          <p class="mt-6 text-xs leading-relaxed text-muted">
+            Phase 1 benchmark: Haiku 5.5 as the worker, Sonnet 5.5 as the independent judge, 30 examples per workflow. Measured on benchmarks, not on production traffic.
+          </p>
+        </div>
+
+        <!-- Cost vs quality ledger: the whole trade-off at a glance -->
+        <figure class="hidden rounded-2xl border border-line bg-white p-6 shadow-[0_1px_0_#e2e0d8,0_20px_40px_-24px_rgba(21,23,27,.25)] lg:block" aria-labelledby="ledger-caption">
+          <figcaption id="ledger-caption" class="flex items-baseline justify-between gap-4">
+            <span class="text-sm font-semibold">Cost vs quality, all 10 workflows</span>
+            <a href="#full-table" class="text-xs font-medium text-accent underline-offset-2 hover:underline">Table ↓</a>
+          </figcaption>
+          <div class="mt-3 flex gap-4 text-[11px] text-muted" aria-hidden="true">
+            <span class="inline-flex items-center gap-1.5"><span class="h-2 w-3 rounded-sm bg-ink"></span>Input-cost saving</span>
+            <span class="inline-flex items-center gap-1.5"><span class="h-2 w-3 rounded-sm bg-emerald-600"></span>No-loss, independent judge</span>
+          </div>
+          <ol class="mt-4 space-y-2.5 text-xs">
+            <li class="ledger-row"><span class="ledger-name">research_report</span><span class="ledger-bars"><span class="bar-cost" style="width:90.2%"></span><span class="bar-q bg-emerald-600" style="width:83%"></span></span><span class="ledger-val">+45.1%<br><b class="text-emerald-800">83%</b></span></li>
+            <li class="ledger-row"><span class="ledger-name">self_correct_extraction</span><span class="ledger-bars"><span class="bar-cost" style="width:29.8%"></span><span class="bar-q bg-emerald-600" style="width:70%"></span></span><span class="ledger-val">+14.9%<br><b class="text-emerald-800">70%</b></span></li>
+            <li class="ledger-row"><span class="ledger-name">reflection</span><span class="ledger-bars"><span class="bar-cost" style="width:83.6%"></span><span class="bar-q bg-emerald-600" style="width:60%"></span></span><span class="ledger-val">+41.8%<br><b class="text-emerald-800">60%</b></span></li>
+            <li class="ledger-row"><span class="ledger-name">debate_resolve</span><span class="ledger-bars"><span class="bar-cost" style="width:59%"></span><span class="bar-q bg-amber-500" style="width:33%"></span></span><span class="ledger-val">+29.5%<br><b class="text-amber-900">33%</b></span></li>
+            <li class="ledger-row"><span class="ledger-name">rag_answer</span><span class="ledger-bars"><span class="bar-cost" style="width:77.2%"></span><span class="bar-q bg-amber-500" style="width:27%"></span></span><span class="ledger-val">+38.6%<br><b class="text-amber-900">27%</b></span></li>
+            <li class="ledger-row"><span class="ledger-name">map_reduce_summarize</span><span class="ledger-bars"><span class="bar-cost" style="width:42.6%"></span><span class="bar-q bg-amber-500" style="width:27%"></span></span><span class="ledger-val">+21.3%<br><b class="text-amber-900">27%</b></span></li>
+            <li class="ledger-row"><span class="ledger-name">code_review_fix</span><span class="ledger-bars"><span class="bar-cost" style="width:68.2%"></span><span class="bar-q bg-red-600" style="width:13%"></span></span><span class="ledger-val">+34.1%<br><b class="text-red-800">13%</b></span></li>
+            <li class="ledger-row"><span class="ledger-name">plan_execute</span><span class="ledger-bars"><span class="bar-cost" style="width:94.8%"></span><span class="bar-q bg-red-600" style="width:7%"></span></span><span class="ledger-val">+47.4%<br><b class="text-red-800">7%</b></span></li>
+            <li class="ledger-row"><span class="ledger-name">collaboration</span><span class="ledger-bars"><span class="bar-cost" style="width:69%"></span><span class="bar-q bg-red-600" style="width:7%"></span></span><span class="ledger-val">+34.5%<br><b class="text-red-800">7%</b></span></li>
+            <li class="ledger-row"><span class="ledger-name">router_solver</span><span class="ledger-bars"><span class="bar-cost bar-neg" style="width:6.4%"></span><span class="bar-q bg-red-600" style="width:0%"></span></span><span class="ledger-val"><span class="text-red-800">−3.2%</span><br><b class="text-red-800">0%</b></span></li>
+          </ol>
+          <p class="mt-4 border-t border-line pt-3 text-[11px] leading-relaxed text-muted">
+            Cost bars scaled to a 50-point axis; quality bars to 100. Red cost bar = cost went up.
+          </p>
+        </figure>
+      </div>
+    </section>
+
+    <!-- ============ Results ============ -->
+    <section id="results" class="border-b border-line" aria-labelledby="results-title">
+      <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <p class="eyebrow">Results</p>
+        <h2 id="results-title" class="mt-3 max-w-3xl text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+          Compiling saved money in 9 of 10 workflows. It kept quality in 3.
+        </h2>
+        <p class="mt-4 max-w-[68ch] text-muted">
+          We ran each workflow two ways — as separate agent calls, and compiled into one cached conversation — then had Sonnet 5.5 judge the identical outputs in randomised order. Six of the ten are below; the <a href="#full-table" class="text-link">full table</a> follows.
+        </p>
+
+        <div class="mt-6 rounded-xl border border-line bg-white p-4 text-sm text-muted sm:flex sm:gap-8">
+          <p><strong class="text-ink">Input-cost saving</strong> — how much less compiled spent on input tokens than the multi-agent baseline.</p>
+          <p class="mt-2 sm:mt-0"><strong class="text-ink">No-loss</strong> — share of the 30 examples where the independent judge rated compiled better or equal. The tick marks parity: below it, compiling made the output worse more often than not.</p>
+        </div>
+
+        <div class="mt-8 flex flex-wrap items-center gap-2" role="group" aria-label="Filter results by verdict">
+          <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">All <span class="filter-count" data-count="all"></span></button>
+          <button type="button" class="filter-btn" data-filter="helps" aria-pressed="false">Compile helps <span class="filter-count" data-count="helps"></span></button>
+          <button type="button" class="filter-btn" data-filter="mixed" aria-pressed="false">Mixed <span class="filter-count" data-count="mixed"></span></button>
+          <button type="button" class="filter-btn" data-filter="hurts" aria-pressed="false">Compile hurts <span class="filter-count" data-count="hurts"></span></button>
+        </div>
+        <p id="filter-status" class="sr-only" aria-live="polite"></p>
+
+        <div id="results-grid" class="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+
+          <article data-workflow="research_report" data-verdict="helps" class="result-card">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <h3 class="card-title">research_report</h3>
+              <span class="badge badge-helps"><span aria-hidden="true">✓</span> Compile helps</span>
+            </div>
+            <dl class="mt-5 grid grid-cols-2 gap-4">
+              <div><dt class="metric-label">Input-cost saving</dt><dd class="metric" data-field="savings">+45.1%</dd></div>
+              <div><dt class="metric-label">No-loss</dt><dd class="metric text-emerald-800" data-field="noloss">83%</dd><dd class="metric-sub">won <span data-field="record">25–5</span></dd></div>
+            </dl>
+            <div class="meter" aria-hidden="true"><span class="meter-fill bg-emerald-700" style="width:83%"></span><span class="meter-tick"></span></div>
+            <p class="card-read">Outline → sections → review is one train of thought, so a single shared context helped. The independent judge preferred compiled in 25 of 30 examples.</p>
+          </article>
+
+          <article data-workflow="self_correct_extraction" data-verdict="helps" class="result-card">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <h3 class="card-title">self_correct_extraction</h3>
+              <span class="badge badge-helps"><span aria-hidden="true">✓</span> Compile helps</span>
+            </div>
+            <dl class="mt-5 grid grid-cols-2 gap-4">
+              <div><dt class="metric-label">Input-cost saving</dt><dd class="metric" data-field="savings">+14.9%</dd></div>
+              <div><dt class="metric-label">No-loss</dt><dd class="metric text-emerald-800" data-field="noloss">70%</dd><dd class="metric-sub">won <span data-field="record">21–9</span></dd></div>
+            </dl>
+            <div class="meter" aria-hidden="true"><span class="meter-fill bg-emerald-700" style="width:70%"></span><span class="meter-tick"></span></div>
+            <p class="card-read">Extract → validate → correct works as one coherent context. A smaller saving, but compiled won 21 of 30 under the independent judge.</p>
+          </article>
+
+          <article data-workflow="reflection" data-verdict="helps" class="result-card">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <h3 class="card-title">reflection</h3>
+              <span class="badge badge-helps"><span aria-hidden="true">✓</span> Compile helps</span>
+            </div>
+            <dl class="mt-5 grid grid-cols-2 gap-4">
+              <div><dt class="metric-label">Input-cost saving</dt><dd class="metric" data-field="savings">+41.8%</dd></div>
+              <div><dt class="metric-label">No-loss</dt><dd class="metric text-emerald-800" data-field="noloss">60%</dd><dd class="metric-sub">won <span data-field="record">18–12</span></dd></div>
+            </dl>
+            <div class="meter" aria-hidden="true"><span class="meter-fill bg-emerald-700" style="width:60%"></span><span class="meter-tick"></span></div>
+            <p class="card-read">Draft → critique → revise held up as one conversation under the independent judge. The Haiku self-judge disagreed, scoring it 37%.</p>
+          </article>
+
+          <article data-workflow="rag_answer" data-verdict="mixed" class="result-card">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <h3 class="card-title">rag_answer</h3>
+              <span class="badge badge-mixed"><span aria-hidden="true">~</span> Mixed · leans worse</span>
+            </div>
+            <dl class="mt-5 grid grid-cols-2 gap-4">
+              <div><dt class="metric-label">Input-cost saving</dt><dd class="metric" data-field="savings">+38.6%</dd></div>
+              <div><dt class="metric-label">No-loss</dt><dd class="metric text-amber-900" data-field="noloss">27%</dd><dd class="metric-sub">won <span data-field="record">8–22</span></dd></div>
+            </dl>
+            <div class="meter" aria-hidden="true"><span class="meter-fill bg-amber-600" style="width:27%"></span><span class="meter-tick"></span></div>
+            <p class="card-read">A large saving, but compiled lost 22 of 30 examples. Both judges landed on the same 27%, so this one is not a judge artefact.</p>
+          </article>
+
+          <article data-workflow="code_review_fix" data-verdict="hurts" class="result-card">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <h3 class="card-title">code_review_fix</h3>
+              <span class="badge badge-hurts"><span aria-hidden="true">✕</span> Compile hurts</span>
+            </div>
+            <dl class="mt-5 grid grid-cols-2 gap-4">
+              <div><dt class="metric-label">Input-cost saving</dt><dd class="metric" data-field="savings">+34.1%</dd></div>
+              <div><dt class="metric-label">No-loss</dt><dd class="metric text-red-800" data-field="noloss">13%</dd><dd class="metric-sub">won <span data-field="record">4–26</span></dd></div>
+            </dl>
+            <div class="meter" aria-hidden="true"><span class="meter-fill bg-red-700" style="width:13%"></span><span class="meter-tick"></span></div>
+            <p class="card-read">Reviewer and fixer need their own prompts and focused context; one shared conversation blurred the roles. Compiled lost 26 of 30 despite the saving.</p>
+          </article>
+
+          <article data-workflow="router_solver" data-verdict="hurts" class="result-card">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <h3 class="card-title">router_solver</h3>
+              <span class="badge badge-hurts"><span aria-hidden="true">✕</span> Compile hurts · no cost win</span>
+            </div>
+            <dl class="mt-5 grid grid-cols-2 gap-4">
+              <div><dt class="metric-label">Input-cost saving</dt><dd class="metric text-red-800" data-field="savings">−3.2%</dd><dd class="metric-sub">cost went up</dd></div>
+              <div><dt class="metric-label">No-loss</dt><dd class="metric text-red-800" data-field="noloss">0%</dd><dd class="metric-sub">won <span data-field="record">0–30</span></dd></div>
+            </dl>
+            <div class="meter" aria-hidden="true"><span class="meter-fill bg-red-700" style="width:0%"></span><span class="meter-tick"></span></div>
+            <p class="card-read">Turns are too short for the cache-write premium to pay back, so compiling cost more. Quality fell too: zero wins in 30.</p>
+          </article>
+        </div>
+
+        <!-- Full table: all 10 workflows, both judges -->
+        <div id="full-table" class="mt-16">
+          <h3 class="text-xl font-bold tracking-tight">All 10 workflows, both judges</h3>
+          <p class="mt-2 max-w-[68ch] text-sm text-muted">
+            Win–loss records count compiled wins vs losses out of 30. Haiku 5.5 grading its own model's output is the weaker signal; it was harsher than Sonnet on the "helps" cases, and both judges agree on every clear "hurts" case.
+          </p>
+          <div class="mt-4 overflow-x-auto rounded-xl border border-line bg-white" tabindex="0" role="region" aria-label="Full results table, scrolls horizontally">
+            <table class="w-full min-w-[640px] text-left text-sm">
+              <thead class="border-b border-line bg-stone-50 text-xs uppercase tracking-wide text-muted">
+                <tr>
+                  <th scope="col" class="px-4 py-3 font-semibold">Workflow</th>
+                  <th scope="col" class="px-4 py-3 text-right font-semibold">Input-cost saving</th>
+                  <th scope="col" class="px-4 py-3 text-right font-semibold">No-loss · Sonnet <span class="normal-case">(independent)</span></th>
+                  <th scope="col" class="px-4 py-3 text-right font-semibold">No-loss · Haiku <span class="normal-case">(self-judge)</span></th>
+                  <th scope="col" class="px-4 py-3 font-semibold">Verdict</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-line font-mono tabular-nums">
+                <tr data-workflow="research_report" data-verdict="helps">
+                  <th scope="row" class="td-name">research_report</th>
+                  <td class="td-num" data-field="savings">+45.1%</td>
+                  <td class="td-num"><span data-field="sonnet">83%</span> <span class="td-rec">(<span data-field="sonnet_record">25–5</span>)</span></td>
+                  <td class="td-num"><span data-field="haiku">53%</span> <span class="td-rec">(<span data-field="haiku_record">16–14</span>)</span></td>
+                  <td class="td-verdict"><span class="badge badge-helps">✓ helps</span></td>
+                </tr>
+                <tr data-workflow="self_correct_extraction" data-verdict="helps">
+                  <th scope="row" class="td-name">self_correct_extraction</th>
+                  <td class="td-num" data-field="savings">+14.9%</td>
+                  <td class="td-num"><span data-field="sonnet">70%</span> <span class="td-rec">(<span data-field="sonnet_record">21–9</span>)</span></td>
+                  <td class="td-num"><span data-field="haiku">33%</span> <span class="td-rec">(<span data-field="haiku_record">10–20</span>)</span></td>
+                  <td class="td-verdict"><span class="badge badge-helps">✓ helps</span></td>
+                </tr>
+                <tr data-workflow="reflection" data-verdict="helps">
+                  <th scope="row" class="td-name">reflection</th>
+                  <td class="td-num" data-field="savings">+41.8%</td>
+                  <td class="td-num"><span data-field="sonnet">60%</span> <span class="td-rec">(<span data-field="sonnet_record">18–12</span>)</span></td>
+                  <td class="td-num"><span data-field="haiku">37%</span> <span class="td-rec">(<span data-field="haiku_record">11–19</span>)</span></td>
+                  <td class="td-verdict"><span class="badge badge-helps">✓ helps (Sonnet)</span></td>
+                </tr>
+                <tr data-workflow="debate_resolve" data-verdict="mixed">
+                  <th scope="row" class="td-name">debate_resolve</th>
+                  <td class="td-num" data-field="savings">+29.5%</td>
+                  <td class="td-num"><span data-field="sonnet">33%</span> <span class="td-rec">(<span data-field="sonnet_record">10–20</span>)</span></td>
+                  <td class="td-num"><span data-field="haiku">50%</span> <span class="td-rec">(<span data-field="haiku_record">12–15, 3 eq</span>)</span></td>
+                  <td class="td-verdict"><span class="badge badge-mixed">~ mixed</span></td>
+                </tr>
+                <tr data-workflow="rag_answer" data-verdict="mixed">
+                  <th scope="row" class="td-name">rag_answer</th>
+                  <td class="td-num" data-field="savings">+38.6%</td>
+                  <td class="td-num"><span data-field="sonnet">27%</span> <span class="td-rec">(<span data-field="sonnet_record">8–22</span>)</span></td>
+                  <td class="td-num"><span data-field="haiku">27%</span> <span class="td-rec">(<span data-field="haiku_record">8–22</span>)</span></td>
+                  <td class="td-verdict"><span class="badge badge-mixed">~ leans worse</span></td>
+                </tr>
+                <tr data-workflow="map_reduce_summarize" data-verdict="mixed">
+                  <th scope="row" class="td-name">map_reduce_summarize</th>
+                  <td class="td-num" data-field="savings">+21.3%</td>
+                  <td class="td-num"><span data-field="sonnet">27%</span> <span class="td-rec">(<span data-field="sonnet_record">8–22</span>)</span></td>
+                  <td class="td-num"><span data-field="haiku">17%</span> <span class="td-rec">(<span data-field="haiku_record">5–25</span>)</span></td>
+                  <td class="td-verdict"><span class="badge badge-mixed">~ leans worse</span></td>
+                </tr>
+                <tr data-workflow="code_review_fix" data-verdict="hurts">
+                  <th scope="row" class="td-name">code_review_fix</th>
+                  <td class="td-num" data-field="savings">+34.1%</td>
+                  <td class="td-num"><span data-field="sonnet">13%</span> <span class="td-rec">(<span data-field="sonnet_record">4–26</span>)</span></td>
+                  <td class="td-num"><span data-field="haiku">7%</span> <span class="td-rec">(<span data-field="haiku_record">2–28</span>)</span></td>
+                  <td class="td-verdict"><span class="badge badge-hurts">✕ hurts</span></td>
+                </tr>
+                <tr data-workflow="plan_execute" data-verdict="hurts">
+                  <th scope="row" class="td-name">plan_execute</th>
+                  <td class="td-num" data-field="savings">+47.4%</td>
+                  <td class="td-num"><span data-field="sonnet">7%</span> <span class="td-rec">(<span data-field="sonnet_record">1–28, 1 eq</span>)</span></td>
+                  <td class="td-num"><span data-field="haiku">3%</span> <span class="td-rec">(<span data-field="haiku_record">1–29</span>)</span></td>
+                  <td class="td-verdict"><span class="badge badge-hurts">✕ hurts</span></td>
+                </tr>
+                <tr data-workflow="collaboration" data-verdict="hurts">
+                  <th scope="row" class="td-name">collaboration</th>
+                  <td class="td-num" data-field="savings">+34.5%</td>
+                  <td class="td-num"><span data-field="sonnet">7%</span> <span class="td-rec">(<span data-field="sonnet_record">2–28</span>)</span></td>
+                  <td class="td-num"><span data-field="haiku">3%</span> <span class="td-rec">(<span data-field="haiku_record">1–29</span>)</span></td>
+                  <td class="td-verdict"><span class="badge badge-hurts">✕ hurts</span></td>
+                </tr>
+                <tr data-workflow="router_solver" data-verdict="hurts">
+                  <th scope="row" class="td-name">router_solver</th>
+                  <td class="td-num text-red-800" data-field="savings">−3.2%</td>
+                  <td class="td-num"><span data-field="sonnet">0%</span> <span class="td-rec">(<span data-field="sonnet_record">0–30</span>)</span></td>
+                  <td class="td-num"><span data-field="haiku">3%</span> <span class="td-rec">(<span data-field="haiku_record">1–29</span>)</span></td>
+                  <td class="td-verdict"><span class="badge badge-hurts">✕ hurts, no cost win</span></td>
+                </tr>
+              </tbody>
+              <tfoot class="border-t border-line bg-stone-50 text-sm">
+                <tr>
+                  <th scope="row" class="px-4 py-3 font-semibold">Average no-loss</th>
+                  <td class="px-4 py-3"></td>
+                  <td class="td-num font-semibold">32.7%</td>
+                  <td class="td-num font-semibold">23.3%</td>
+                  <td class="px-4 py-3"></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <div class="mt-8 grid gap-6 lg:grid-cols-2">
+            <div class="rounded-xl border-l-4 border-accent bg-white p-5">
+              <h4 class="font-semibold">What this means</h4>
+              <p class="mt-2 text-sm leading-relaxed text-muted">
+                Savings are cheap; applying them everywhere is not safe. Compiling helps when the "agents" are really phases of one train of thought, and hurts when role separation matters. So agentfold compiles <em>selectively</em> — only where equivalence is expected to hold — and runs the rest as separate calls.
+              </p>
+            </div>
+            <div class="rounded-xl border border-line bg-white p-5">
+              <h4 class="font-semibold">Caveats we'd want to know</h4>
+              <ul class="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-muted">
+                <li>Structural reproductions of common patterns, without real tools.</li>
+                <li>Small samples (30 per workflow): directions are clear, exact percentages are noisy.</li>
+                <li>Input-cost saving is the clean number; total-cost savings are smaller and confounded by output length.</li>
+                <li>The cache discount, and so the saving, varies by model.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ How it works ============ -->
+    <section id="how" class="border-b border-line bg-white" aria-labelledby="how-title">
+      <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-20">
+        <p class="eyebrow">How it works</p>
+        <h2 id="how-title" class="mt-3 max-w-3xl text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+          Three ways to spend less — each one measured before it's trusted.
+        </h2>
+
+        <div class="mt-10 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+          <article class="how-card">
+            <div class="flex items-center justify-between">
+              <span class="how-num">01</span>
+              <span class="how-tag">Library + CLI</span>
+            </div>
+            <h3 class="mt-5 text-xl font-bold">Compile</h3>
+            <p class="mt-2 font-medium">Run a multi-agent workflow as one cached conversation — where it's safe.</p>
+            <p class="mt-3 text-sm leading-relaxed text-muted">
+              One conversation plays each agent's role in turn, so the provider's prompt cache is reused instead of re-sending shared context. agentfold checks the conditions for that to be faithful — deterministic tools, routing on visible history, one base model — and refuses or falls back per node when they don't hold.
+            </p>
+            <a href="#results" class="mt-5 inline-block text-sm font-semibold text-accent underline-offset-2 hover:underline">See where it helped and hurt →</a>
+          </article>
+
+          <article class="how-card">
+            <div class="flex items-center justify-between">
+              <span class="how-num">02</span>
+              <span class="how-tag">Per call</span>
+            </div>
+            <h3 class="mt-5 text-xl font-bold">Route</h3>
+            <p class="mt-2 font-medium">Try a cheap model, verify, escalate only when needed.</p>
+            <p class="mt-3 text-sm leading-relaxed text-muted">
+              Each call goes to a cheaper model first. A verifier checks the answer, and only when it's unsure does the request escalate to the full model — so you pay full price for the hard calls, not all of them.
+            </p>
+            <ol class="mt-5 flex flex-wrap items-center gap-2 font-mono text-xs" aria-label="Routing steps">
+              <li class="step-chip">cheap model</li>
+              <li aria-hidden="true" class="text-muted">→</li>
+              <li class="step-chip">verify</li>
+              <li aria-hidden="true" class="text-muted">→</li>
+              <li class="step-chip">escalate if unsure</li>
+            </ol>
+          </article>
+
+          <article class="how-card md:col-span-2 lg:col-span-1">
+            <div class="flex items-center justify-between">
+              <span class="how-num">03</span>
+              <span class="how-tag">Drop-in</span>
+            </div>
+            <h3 class="mt-5 text-xl font-bold">Gateway</h3>
+            <p class="mt-2 font-medium">Point your <code class="font-mono text-[0.9em]">base_url</code> at it. Shadow mode first.</p>
+            <p class="mt-3 text-sm leading-relaxed text-muted">
+              An OpenAI-compatible proxy that works with any harness that lets you set a base URL — LangChain, LlamaIndex, CrewAI, n8n, or raw code. In shadow mode you always get the full model's answer while it measures what routing would have saved and how often the cheap answer agreed. Switch to active when the numbers convince you.
+            </p>
+            <pre class="mt-5 overflow-x-auto rounded-lg bg-ink p-4 font-mono text-xs leading-relaxed text-stone-100"><code>client = OpenAI(
+    base_url="https://your-gateway/v1",
+    api_key="&lt;gateway key&gt;",
+)</code></pre>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Audit form ============ -->
+    <section id="audit" aria-labelledby="audit-title">
+      <div class="mx-auto grid max-w-6xl gap-10 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-[1fr_1.1fr]">
+        <div>
+          <p class="eyebrow">Free audit</p>
+          <h2 id="audit-title" class="mt-3 text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+            Find out which side of the table your workflow is on.
+          </h2>
+          <p class="mt-4 max-w-[52ch] text-muted">
+            Tell us how your workflow is built. We'll tell you, honestly, whether it looks like the patterns where compiling helped or the ones where it hurt — and whether routing is worth a shadow-mode trial on your own traffic.
+          </p>
+          <ul class="mt-8 space-y-4">
+            <li class="flex gap-3">
+              <span class="check" aria-hidden="true">✓</span>
+              <span><strong>Pattern match.</strong> <span class="text-muted">Which benchmarked workflow yours most resembles, and what happened to it.</span></span>
+            </li>
+            <li class="flex gap-3">
+              <span class="check" aria-hidden="true">✓</span>
+              <span><strong>Role-separation check.</strong> <span class="text-muted">Whether your agents' separate prompts are doing real work — where compiling hurt most.</span></span>
+            </li>
+            <li class="flex gap-3">
+              <span class="check" aria-hidden="true">✓</span>
+              <span><strong>A measurement plan.</strong> <span class="text-muted">How to test on your traffic before anything changes. No savings promised up front.</span></span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="rounded-2xl border border-line bg-white p-5 shadow-[0_20px_40px_-28px_rgba(21,23,27,.3)] sm:p-8">
+          <div id="form-banner" class="mb-6 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-900" role="status" tabindex="-1" hidden>
+            <p class="font-semibold" data-banner-title>Request received.</p>
+            <p class="mt-1 text-sm" data-banner-body></p>
+          </div>
+
+          <form id="audit-form" novalidate data-endpoint="">
+            <div class="grid gap-5 sm:grid-cols-2">
+              <div>
+                <label for="name" class="field-label">Name</label>
+                <input id="name" name="name" type="text" autocomplete="name" required minlength="2" maxlength="100"
+                  class="field" aria-describedby="name-error">
+                <p id="name-error" class="field-error" hidden></p>
+              </div>
+              <div>
+                <label for="email" class="field-label">Email</label>
+                <input id="email" name="email" type="email" autocomplete="email" inputmode="email" required maxlength="200"
+                  class="field" aria-describedby="email-error">
+                <p id="email-error" class="field-error" hidden></p>
+              </div>
+            </div>
+
+            <div class="mt-5">
+              <label for="workflow" class="field-label">Workflow type</label>
+              <select id="workflow" name="workflow" required class="field" aria-describedby="workflow-error">
+                <option value="">Choose the closest match…</option>
+                <option value="research_report">Research / report pipeline (outline → sections → review)</option>
+                <option value="self_correct_extraction">Extraction with self-correction</option>
+                <option value="reflection">Draft → critique → revise</option>
+                <option value="rag_answer">RAG / retrieval Q&amp;A</option>
+                <option value="code_review_fix">Code review and fix</option>
+                <option value="router_solver">Router → specialist solver</option>
+                <option value="plan_execute">Plan → execute</option>
+                <option value="other_multi_agent">Other multi-agent workflow</option>
+                <option value="single_call">Single-call LLM app</option>
+              </select>
+              <p id="workflow-error" class="field-error" hidden></p>
+            </div>
+
+            <div class="mt-5">
+              <label for="message" class="field-label">Message</label>
+              <textarea id="message" name="message" rows="5" required minlength="20" maxlength="2000"
+                class="field resize-y" aria-describedby="message-hint message-error"
+                placeholder="Which framework, how many agents or steps, which models, rough monthly volume…"></textarea>
+              <p id="message-hint" class="mt-1.5 text-xs text-muted">At least 20 characters. Don't include API keys or customer data.</p>
+              <p id="message-error" class="field-error" hidden></p>
+            </div>
+
+            <button type="submit" class="btn-primary mt-6 w-full sm:w-auto">Request my audit</button>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ Footer ============ -->
+  <footer class="border-t border-line bg-ink text-stone-300">
+    <div class="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-10 sm:px-6 md:flex-row md:items-center md:justify-between">
+      <div>
+        <p class="font-bold text-white">agentfold</p>
+        <p class="mt-1 text-sm">Open source under Apache-2.0. Built by Trayush Tiwary.</p>
+        <p class="mt-1 text-xs text-stone-400">Benchmark figures: Phase 1 final verdict (docs/phase1_final_verdict.md).</p>
+      </div>
+      <ul class="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+        <li><a href="#results" class="footer-link">Results</a></li>
+        <li><a href="#how" class="footer-link">How it works</a></li>
+        <li><a href="#audit" class="footer-link">Get an audit</a></li>
+        <li><a href="#" class="footer-link">GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>
