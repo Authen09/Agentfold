@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Intelligent routing — agentfold</title>
+  <meta name="description" content="An OpenAI-compatible gateway that sends each request to a cheap model first, verifies the answer, and escalates to the full model only when needed. Shadow mode first.">
+  <meta name="theme-color" content="#090B0F">
+  <script>
+    document.documentElement.classList.add("js");
+    if (location.protocol !== "file:") {
+      var preload = document.createElement("link");
+      preload.rel = "preload"; preload.as = "font"; preload.type = "font/woff2";
+      preload.crossOrigin = "anonymous"; preload.href = "assets/fonts/Geist-Variable.woff2";
+      document.head.appendChild(preload);
+    }
+  </script>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+  <script src="assets/js/site.js" defer></script>
+</head>
+<body>
+  <a href="#main" class="skip-link">Skip to content</a>
+
+  <!-- ===================== HEADER (canonical: copy verbatim to every page) ===================== -->
+  <header class="site-header">
+    <div class="container-site flex h-16 items-center justify-between gap-6">
+      <a href="index.html" class="brand" aria-label="agentfold home">
+        <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H14l6 6v8.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M14 4v4.5a1.5 1.5 0 0 0 1.5 1.5H20" stroke="#5CE0B0" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M8 13h6M8 16.5h4" stroke="#5CE0B0" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <span>agentfold</span>
+      </a>
+
+      <nav class="hidden md:block" aria-label="Primary">
+        <ul class="flex items-center gap-1">
+          <li class="dropdown">
+            <button type="button" class="nav-link" data-dropdown-toggle aria-expanded="false" aria-controls="dd-platform">
+              Platform
+              <svg class="chevron h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="dd-platform" class="dropdown-panel" hidden>
+              <a href="platform.html" class="dropdown-item">
+                <span class="dropdown-item-title">Platform overview</span>
+                <span class="dropdown-item-desc">Five pillars, and what ships today versus what's planned.</span>
+              </a>
+              <a href="routing.html" class="dropdown-item" aria-current="page">
+                <span class="dropdown-item-title">Intelligent routing <span class="badge badge-live">Live</span></span>
+                <span class="dropdown-item-desc">Cheap model first, verify, escalate only when unsure.</span>
+              </a>
+              <a href="compile.html" class="dropdown-item">
+                <span class="dropdown-item-title">Workflow optimisation <span class="badge badge-live">Live</span></span>
+                <span class="dropdown-item-desc">Selectively compile LangGraph workflows into one cached conversation.</span>
+              </a>
+              <a href="platform.html#observability" class="dropdown-item">
+                <span class="dropdown-item-title">Observability <span class="badge badge-partial">Partial</span></span>
+                <span class="dropdown-item-desc">Event logs and a savings dashboard today; unified traces planned.</span>
+              </a>
+              <a href="platform.html#evaluation" class="dropdown-item">
+                <span class="dropdown-item-title">Evaluation <span class="badge badge-partial">Partial</span></span>
+                <span class="dropdown-item-desc">Quality gates and agreement sampling today; history planned.</span>
+              </a>
+              <a href="platform.html#governance" class="dropdown-item">
+                <span class="dropdown-item-title">Governance <span class="badge badge-partial">Partial</span></span>
+                <span class="dropdown-item-desc">Per-key budgets and rate limits today; org policies planned.</span>
+              </a>
+            </div>
+          </li>
+          <li><a href="benchmarks.html" class="nav-link">Benchmarks</a></li>
+          <li class="dropdown">
+            <button type="button" class="nav-link" data-dropdown-toggle aria-expanded="false" aria-controls="dd-developers">
+              Developers
+              <svg class="chevron h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="dd-developers" class="dropdown-panel" hidden>
+              <a href="docs.html#quickstart" class="dropdown-item">
+                <span class="dropdown-item-title">Quickstart</span>
+                <span class="dropdown-item-desc">Point an OpenAI-compatible client at the gateway.</span>
+              </a>
+              <a href="docs.html#deploy" class="dropdown-item">
+                <span class="dropdown-item-title">Deploy the gateway</span>
+                <span class="dropdown-item-desc">Docker, config file, keys, TLS.</span>
+              </a>
+              <a href="docs.html#cli" class="dropdown-item">
+                <span class="dropdown-item-title">CLI reference</span>
+                <span class="dropdown-item-desc"><code class="font-mono">analyze</code>, <code class="font-mono">bench</code>, <code class="font-mono">route</code>.</span>
+              </a>
+              <a href="#" class="dropdown-item">
+                <span class="dropdown-item-title">GitHub</span>
+                <span class="dropdown-item-desc">Source, issues and docs. Apache-2.0.</span>
+              </a>
+            </div>
+          </li>
+        </ul>
+      </nav>
+
+      <div class="flex items-center gap-2">
+        <a href="get-started.html" class="btn btn-primary btn-sm hidden md:inline-flex">Get started</a>
+        <button type="button" class="menu-toggle md:hidden" data-menu-toggle aria-controls="mobile-nav" aria-expanded="false" aria-label="Open menu">
+          <svg data-icon="open" class="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+          <svg data-icon="close" class="hidden h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <nav id="mobile-nav" class="mobile-nav md:hidden" aria-label="Mobile" hidden>
+      <div class="container-site pb-6">
+        <p class="mobile-nav-heading">Platform</p>
+        <a href="platform.html" class="mobile-nav-link">Platform overview</a>
+        <a href="routing.html" class="mobile-nav-link" aria-current="page">Intelligent routing <span class="badge badge-live">Live</span></a>
+        <a href="compile.html" class="mobile-nav-link">Workflow optimisation <span class="badge badge-live">Live</span></a>
+        <a href="platform.html#observability" class="mobile-nav-link">Observability <span class="badge badge-partial">Partial</span></a>
+        <a href="platform.html#evaluation" class="mobile-nav-link">Evaluation <span class="badge badge-partial">Partial</span></a>
+        <a href="platform.html#governance" class="mobile-nav-link">Governance <span class="badge badge-partial">Partial</span></a>
+        <p class="mobile-nav-heading">Resources</p>
+        <a href="benchmarks.html" class="mobile-nav-link">Benchmarks</a>
+        <p class="mobile-nav-heading">Developers</p>
+        <a href="docs.html#quickstart" class="mobile-nav-link">Quickstart</a>
+        <a href="docs.html#deploy" class="mobile-nav-link">Deploy the gateway</a>
+        <a href="docs.html#cli" class="mobile-nav-link">CLI reference</a>
+        <a href="#" class="mobile-nav-link">GitHub</a>
+        <a href="get-started.html" class="btn btn-primary mt-5 w-full">Get started</a>
+      </div>
+    </nav>
+  </header>
+  <!-- ===================== /HEADER ===================== -->
+
+  <main id="main">
+    <section class="relative overflow-hidden border-b border-line">
+      <div class="bg-grid mask-fade-top pointer-events-none absolute inset-0 opacity-50" aria-hidden="true"></div>
+      <div class="container-site relative grid gap-12 py-16 sm:py-24 lg:grid-cols-[1.3fr_1fr] lg:items-end">
+        <div>
+          <p class="eyebrow">Intelligent routing <span class="badge badge-live">Live</span></p>
+          <h1 class="mt-5 text-h1 font-semibold">Pay for the full model only when the cheap one isn't enough.</h1>
+          <p class="lead mt-5 max-w-prose">An OpenAI-compatible gateway. Each request goes to a cheap model first; a verifier checks the answer and escalates to the full model only when it's unsure. Point your base URL at it and nothing else in your code changes.</p>
+          <div class="mt-8 flex flex-col gap-3 sm:flex-row">
+            <a href="get-started.html#install" class="btn btn-primary">Run it in shadow mode</a>
+            <a href="docs.html#deploy" class="btn btn-secondary">Deployment guide</a>
+          </div>
+        </div>
+        <article class="card">
+          <p class="eyebrow">Routing benchmark</p>
+          <p class="metric mt-4">26.9%</p>
+          <p class="metric-label">lower cost than always calling the full model, at the same measured quality (0.882)</p>
+          <p class="metric-context">119 mixed reasoning questions, Haiku 5.5 cheap, Sonnet 5.5 full, one trial, verifier cost included. 95% CI on the saving: 15.0–40.8%. <a href="benchmarks.html#routing-benchmark" class="link">Full results</a></p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Request flow -->
+    <section id="flow" class="section border-b border-line" aria-labelledby="flow-title">
+      <div class="container-site grid gap-12 lg:grid-cols-[1fr_1.2fr] lg:gap-16">
+        <div>
+          <p class="eyebrow">How a request flows</p>
+          <h2 id="flow-title" class="mt-4 text-h2 font-semibold">Cheap first, verified, escalated only when needed</h2>
+          <p class="mt-4 text-muted">Clients send <code class="font-mono text-fg">model="agentfold-auto"</code>, an alias the gateway maps to a cheap and full model pair. Routing happens per call, so every node in a multi-agent harness is routed independently.</p>
+          <h3 class="mt-8 text-h3 font-semibold">Guard rails</h3>
+          <ul class="check-list mt-3">
+            <li><strong>Tool calls</strong> pass straight to the full model: there's no final answer to verify.</li>
+            <li><strong>Verifier errors</strong> fail open to the full model. A request is never dropped.</li>
+            <li><strong>Budget exhausted</strong>: fail open to the full model, or reject with a 402, per key.</li>
+            <li><strong>Streaming</strong>: the cheap answer is buffered and verified, then streamed, so the first token waits for the cascade. Keys can set <code class="font-mono text-fg">stream_passthrough</code> to skip routing for streamed calls.</li>
+          </ul>
+        </div>
+        <ol class="card-raised grid gap-1 self-start p-5 sm:p-6" aria-label="Active-mode request flow">
+          <li class="route-step"><span class="route-step-num">1</span><div class="pb-3"><p class="font-medium">Authenticate the key</p><p class="text-sm text-muted">look up its route, mode, budget and rate limit</p></div></li>
+          <li class="route-step" data-tone="mint"><span class="route-step-num">2</span><div class="pb-3"><p class="font-medium">Cheap model answers</p><p class="text-sm text-muted">metered like every other call</p></div></li>
+          <li class="route-step" data-tone="blue"><span class="route-step-num">3</span><div class="pb-3"><p class="font-medium">Verifier decides</p><p class="text-sm text-muted">confident: return the cheap answer</p></div></li>
+          <li class="route-step" data-tone="blue"><span class="route-step-num">4</span><div class="pb-3"><p class="font-medium">Unsure: escalate</p><p class="text-sm text-muted">the full model answers instead</p></div></li>
+          <li class="route-step"><span class="route-step-num">5</span><div><p class="font-medium">Respond and log</p><p class="text-sm text-muted">an OpenAI-format response with <code class="font-mono">x-agentfold-tier</code>, <code class="font-mono">x-agentfold-cost-usd</code>, <code class="font-mono">x-agentfold-escalated</code> and <code class="font-mono">x-agentfold-mode</code> headers, plus an event-log line</p></div></li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Modes -->
+    <section id="modes" class="section border-b border-line" aria-labelledby="modes-title">
+      <div class="container-site">
+        <p class="eyebrow">Modes</p>
+        <h2 id="modes-title" class="mt-4 max-w-3xl text-h2 font-semibold">Measure first. Switch on when the numbers convince you.</h2>
+        <div class="mt-10 grid gap-4 lg:grid-cols-3">
+          <div class="card">
+            <p class="font-mono text-xs text-blue">"mode": "shadow"</p>
+            <h3 class="mt-3 text-h3 font-semibold">Shadow</h3>
+            <p class="mt-2 text-sm leading-relaxed text-muted">Your users always get the full model's answer, so there's no quality risk. The cheap model and verifier run alongside, and the gateway logs what routing would have saved and whether the answers agreed. Responses carry <code class="font-mono text-fg">x-agentfold-would-tier</code> and <code class="font-mono text-fg">x-agentfold-would-save-usd</code>.</p>
+          </div>
+          <div class="card">
+            <p class="font-mono text-xs text-mint">"mode": "active"</p>
+            <h3 class="mt-3 text-h3 font-semibold">Active</h3>
+            <p class="mt-2 text-sm leading-relaxed text-muted">The verifier decides per request. Cheap answers are returned when it's confident; otherwise the request escalates. This is the default for a key, so set <code class="font-mono text-fg">"shadow"</code> explicitly to measure first.</p>
+          </div>
+          <div class="card">
+            <p class="font-mono text-xs text-mint">"min_agreement"</p>
+            <h3 class="mt-3 text-h3 font-semibold">Quality floor</h3>
+            <p class="mt-2 text-sm leading-relaxed text-muted">Optional, in active mode. A sample of requests (<code class="font-mono text-fg">monitor_sample</code>, a tenth by default) also runs the full model. If agreement falls below your floor, routing tightens automatically and sends more traffic to the full model.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Verifiers -->
+    <section id="verifiers" class="section border-b border-line" aria-labelledby="verifiers-title">
+      <div class="container-site grid gap-12 lg:grid-cols-2 lg:gap-16">
+        <div>
+          <p class="eyebrow">Verifiers and judges</p>
+          <h2 id="verifiers-title" class="mt-4 text-h2 font-semibold">Choose how escalation and agreement are decided</h2>
+          <p class="mt-4 text-muted">The verifier decides whether to escalate. The agreement judge measures quality in shadow mode and for the quality floor. Both are set per route.</p>
+        </div>
+        <div class="grid gap-4">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Verifier modes">
+            <table class="table-data">
+              <thead><tr><th scope="col">verifier</th><th scope="col">What it does</th></tr></thead>
+              <tbody>
+                <tr><th scope="row" class="font-mono">heuristic</th><td class="whitespace-normal">Default. No extra model call.</td></tr>
+                <tr><th scope="row" class="font-mono">binary</th><td class="whitespace-normal">One cheap yes/no call: is this answer correct? The benchmarked setting.</td></tr>
+                <tr><th scope="row" class="font-mono">scored</th><td class="whitespace-normal">A 0–100 confidence score. In our test it escalated more and cost more than <code class="font-mono">binary</code>.</td></tr>
+                <tr><th scope="row" class="font-mono">off</th><td class="whitespace-normal">No verification.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Agreement judge modes">
+            <table class="table-data">
+              <thead><tr><th scope="col">agreement</th><th scope="col">What it does</th></tr></thead>
+              <tbody>
+                <tr><th scope="row" class="font-mono">heuristic</th><td class="whitespace-normal">Default. Free and conservative.</td></tr>
+                <tr><th scope="row" class="font-mono">llm</th><td class="whitespace-normal">A metered LLM judge. Set <code class="font-mono">agreement_model</code> to the full model for a stronger signal.</td></tr>
+                <tr><th scope="row" class="font-mono">off</th><td class="whitespace-normal">No agreement measurement.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cross-provider -->
+    <section id="providers" class="section border-b border-line" aria-labelledby="providers-title">
+      <div class="container-site grid gap-12 lg:grid-cols-[1fr_1.2fr] lg:gap-16">
+        <div>
+          <p class="eyebrow">Cross-provider</p>
+          <h2 id="providers-title" class="mt-4 text-h2 font-semibold">Mix providers within one route</h2>
+          <p class="mt-4 text-muted">Prefix each model with its provider: <code class="font-mono text-fg">anthropic/</code>, <code class="font-mono text-fg">openai/</code> or <code class="font-mono text-fg">gemini/</code>. Gemini goes through Google's OpenAI-compatible endpoint, and a free-tier key with zero prices makes a zero-cost cheap tier.</p>
+          <p class="callout mt-6"><strong>No guessing at prices.</strong> Every model a route uses must have a price, built in or configured. The gateway refuses to start otherwise.</p>
+        </div>
+        <div class="code-block">
+          <div class="code-block-header"><span>gateway.json · cross-provider route</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+          <pre><code><span class="tok-s">"routes"</span>: { <span class="tok-s">"agentfold-auto"</span>: {
+  <span class="tok-s">"cheap"</span>: <span class="tok-s">"gemini/gemini-flash-lite-latest"</span>, <span class="tok-s">"full"</span>: <span class="tok-s">"anthropic/claude-sonnet-5-5"</span>,
+  <span class="tok-s">"verifier"</span>: <span class="tok-s">"binary"</span>, <span class="tok-s">"agreement"</span>: <span class="tok-s">"heuristic"</span> } },
+<span class="tok-s">"prices"</span>: { <span class="tok-s">"gemini-flash-lite-latest"</span>: { <span class="tok-s">"input"</span>: 0.0, <span class="tok-s">"output"</span>: 0.0 } }</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Limits -->
+    <section id="limits" class="section border-b border-line" aria-labelledby="limits-title">
+      <div class="container-site">
+        <p class="eyebrow">Limits</p>
+        <h2 id="limits-title" class="mt-4 max-w-3xl text-h2 font-semibold">Where routing stops today</h2>
+        <div class="mt-10 grid gap-4 md:grid-cols-2">
+          <p class="callout callout-warning"><strong>The verifier over-escalates.</strong> On the benchmark it sent 58% of questions to the full model when only 21% needed it, so most of the possible saving is still unclaimed.</p>
+          <p class="callout callout-danger"><strong>Recalibration didn't help.</strong> A graded confidence score escalated 82% of questions and cost more. A genuinely better signal is future work, not a tweak.</p>
+          <p class="callout"><strong>Latency isn't measured yet.</strong> The cascade adds a verifier call, and sometimes an escalation, to each request.</p>
+          <p class="callout"><strong>One replica for the quality floor.</strong> Floor state is held per process. Budgets are shared via SQLite and unaffected.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="routing-cta">
+      <div class="container-site text-center">
+        <h2 id="routing-cta" class="mx-auto max-w-2xl text-h2 font-semibold">See what routing would save on your traffic</h2>
+        <p class="lead mx-auto mt-4 max-w-prose">Shadow mode measures it without changing a single answer your users see.</p>
+        <div class="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+          <a href="get-started.html#install" class="btn btn-primary">Get started</a>
+          <a href="benchmarks.html#routing-benchmark" class="btn btn-secondary">Routing benchmark</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================== FOOTER (canonical: copy verbatim to every page) ===================== -->
+  <footer class="site-footer">
+    <div class="container-site">
+      <div class="grid gap-10 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+        <div>
+          <p class="brand">agentfold</p>
+          <p class="mt-3 max-w-xs">The control plane for AI inference optimisation. Open source under Apache-2.0.</p>
+        </div>
+        <div>
+          <p class="footer-heading">Platform</p>
+          <ul class="mt-4 space-y-2.5">
+            <li><a href="platform.html" class="footer-link">Overview</a></li>
+            <li><a href="routing.html" class="footer-link">Intelligent routing</a></li>
+            <li><a href="compile.html" class="footer-link">Workflow optimisation</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="footer-heading">Resources</p>
+          <ul class="mt-4 space-y-2.5">
+            <li><a href="benchmarks.html" class="footer-link">Benchmarks</a></li>
+            <li><a href="docs.html" class="footer-link">Documentation</a></li>
+            <li><a href="#" class="footer-link">GitHub</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="footer-heading">Project</p>
+          <ul class="mt-4 space-y-2.5">
+            <li><a href="get-started.html" class="footer-link">Get started</a></li>
+            <li><a href="get-started.html#audit" class="footer-link">Request an audit</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="mt-12 flex flex-col gap-2 border-t border-line pt-6 text-xs text-faint md:flex-row md:justify-between">
+        <p>Built by Trayush Tiwary and agentfold contributors.</p>
+        <p>No production users yet. All figures are measured on benchmarks.</p>
+      </div>
+    </div>
+  </footer>
+  <!-- ===================== /FOOTER ===================== -->
+</body>
+</html>

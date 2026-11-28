@@ -34,6 +34,7 @@ VERDICT_ICON_TO_CATEGORY = {"✅": "helps", "➖": "mixed", "❌": "hurts"}
 
 # ---------- a tiny DOM, enough to reason about structure ----------
 
+BLOCKISH = {"p", "div", "li", "td", "th", "tr", "dt", "dd", "h1", "h2", "h3", "h4", "section", "article", "br"}
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 
 
@@ -55,7 +56,12 @@ class Node:
     def text(self) -> str:
         parts = []
         for child in self.children:
-            parts.append(child.text() if isinstance(child, Node) else child)
+            if isinstance(child, Node):
+                # Block and table-cell boundaries render as whitespace.
+                pad = " " if child.tag in BLOCKISH else ""
+                parts.append(pad + child.text() + pad)
+            else:
+                parts.append(child)
         return re.sub(r"\s+", " ", "".join(parts)).strip()
 
 
@@ -331,3 +337,86 @@ def test_homepage_sections_follow_the_brief_in_order() -> None:
     for section, (sid, headline) in zip(sections, HOMEPAGE_SECTIONS):
         heading = next(n for n in section.walk() if n.tag in ("h1", "h2"))
         assert heading.text().replace("’", "'") == headline, sid
+
+
+# ---------- phase 4 pages ----------
+
+AGENTFOLD = ROOT / "agentfold"
+BENCH_PAGE = SITE / "benchmarks.html"
+DOCS_PAGE = SITE / "docs.html"
+PLATFORM_PAGE = SITE / "platform.html"
+
+
+def phase8_rows() -> dict[str, dict[str, str]]:
+    rows: dict[str, dict[str, str]] = {}
+    split = ""
+    for line in ROUTE_P8_MD.read_text(encoding="utf-8").splitlines():
+        cells = [_clean(c) for c in line.strip().strip("|").split("|")]
+        if len(cells) != 5 or not line.startswith("|") or cells[1] in ("strategy", "---"):
+            continue
+        if cells[0]:
+            split = cells[0].split()[0].lower()
+        kind = "binary" if cells[1].startswith("binary") else "calibrated"
+        rows[f"{split}-{kind}"] = {"quality": cells[2], "cost": cells[3], "full_rate": cells[4]}
+    return rows
+
+
+def test_phase8_doc_parses_four_rows() -> None:
+    assert set(phase8_rows()) == {"test-binary", "test-calibrated", "full-binary", "full-calibrated"}
+
+
+def test_benchmarks_page_carries_every_table() -> None:
+    root = dom(BENCH_PAGE)
+    rows = [n for n in root.walk() if n.tag == "tr"]
+    assert {r.attrs["data-workflow"] for r in rows if "data-workflow" in r.attrs} == set(verdict_rows())
+    assert {r.attrs["data-strategy"] for r in rows if "data-strategy" in r.attrs} == set(route_rows())
+    assert {r.attrs["data-p8"] for r in rows if "data-p8" in r.attrs} == set(phase8_rows())
+
+
+@pytest.mark.parametrize("page", pages(), ids=lambda p: p.name)
+def test_phase8_rows_match_doc(page: Path) -> None:
+    rows = phase8_rows()
+    for tr in (n for n in dom(page).walk() if n.tag == "tr" and "data-p8" in n.attrs):
+        for name in ("quality", "cost", "full_rate"):
+            assert field(tr, name) == rows[tr.attrs["data-p8"]][name], (tr.attrs["data-p8"], name)
+
+
+def test_platform_page_states_each_pillar_status() -> None:
+    root = dom(PLATFORM_PAGE)
+    expected = {"routing": "live", "compile": "live", "observability": "partial",
+                "evaluation": "partial", "governance": "partial"}
+    for pillar_id, status in expected.items():
+        node = next((n for n in root.walk() if n.attrs.get("id") == pillar_id), None)
+        assert node is not None, pillar_id
+        assert node.attrs.get("data-status") == status, pillar_id
+
+
+def _cli_sources() -> str:
+    files = [AGENTFOLD / "cli.py", AGENTFOLD / "gateway" / "__main__.py", AGENTFOLD / "gateway" / "dashboard.py",
+             ROOT / "tests" / "conftest.py"]
+    return "\n".join(f.read_text(encoding="utf-8") for f in files)
+
+
+@pytest.mark.parametrize("page", pages(), ids=lambda p: p.name)
+def test_cli_flags_named_on_pages_exist(page: Path) -> None:
+    src = _cli_sources()
+    flags = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", dom(page).text()))
+    missing = sorted(f for f in flags if f'"{f}"' not in src)
+    assert not missing, f"flags not defined by any agentfold CLI: {missing}"
+
+
+@pytest.mark.parametrize("page", pages(), ids=lambda p: p.name)
+def test_env_vars_named_on_pages_exist(page: Path) -> None:
+    code = "\n".join(f.read_text(encoding="utf-8") for f in AGENTFOLD.rglob("*.py"))
+    deploy = (ROOT / "docs" / "gateway_deploy.md").read_text(encoding="utf-8")
+    names = set(re.findall(r"\b(?:GATEWAY|AGENTFOLD|ANTHROPIC|OPENAI|GEMINI)_[A-Z_]+\b", dom(page).text()))
+    missing = sorted(n for n in names if n not in code and n not in deploy)
+    assert not missing, f"environment variables not used by agentfold: {missing}"
+
+
+def test_docs_config_keys_exist_in_gateway_config() -> None:
+    config = (AGENTFOLD / "gateway" / "config.py").read_text(encoding="utf-8")
+    keys = [n.text() for n in dom(DOCS_PAGE).walk() if "data-config-key" in n.attrs]
+    assert len(keys) >= 10, "expected the per-route and per-key knobs to be documented"
+    missing = sorted(k for k in keys if f'"{k}"' not in config and f"{k}:" not in config)
+    assert not missing, f"config keys not in agentfold/gateway/config.py: {missing}"

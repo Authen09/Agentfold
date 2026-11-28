@@ -42,7 +42,8 @@ os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(FRONTEND / ".browsers"))
 from playwright.sync_api import Browser, Page, sync_playwright  # noqa: E402
 
 # Pages rebuilt on the new design system.
-PAGES = ["index.html", "get-started.html", "styleguide.html"]
+PAGES = ["index.html", "platform.html", "routing.html", "compile.html", "benchmarks.html",
+         "docs.html", "get-started.html", "styleguide.html"]
 
 AXE_VERSION = "4.14.1"
 AXE_SHA256 = "29348999450cdf2849a8e70b7912fc2da85a849da39c0d0d5394f51d4a9ed95c"
@@ -182,7 +183,9 @@ def check_dropdowns(page: Page, report: Report, label: str) -> None:
     # Safari does not focus clicked buttons or links; the panel must survive the click.
     start = page.url
     toggle.click()
-    item = panel.locator("a").nth(1)
+    current = start.split("/")[-1].split("#")[0]
+    item = next(a for a in panel.locator("a").all()
+                if a.get_attribute("href").split("#")[0] not in ("", "#", current))
     href = item.get_attribute("href")
     item.click()
     page.wait_for_url(lambda u: u != start)

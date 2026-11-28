@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Documentation — agentfold</title>
+  <meta name="description" content="Quickstart, deployment, configuration, dashboard and CLI reference for agentfold: the routing gateway and the workflow compiler.">
+  <meta name="theme-color" content="#090B0F">
+  <script>
+    document.documentElement.classList.add("js");
+    if (location.protocol !== "file:") {
+      var preload = document.createElement("link");
+      preload.rel = "preload"; preload.as = "font"; preload.type = "font/woff2";
+      preload.crossOrigin = "anonymous"; preload.href = "assets/fonts/Geist-Variable.woff2";
+      document.head.appendChild(preload);
+    }
+  </script>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+  <script src="assets/js/site.js" defer></script>
+</head>
+<body>
+  <a href="#main" class="skip-link">Skip to content</a>
+
+  <!-- ===================== HEADER (canonical: copy verbatim to every page) ===================== -->
+  <header class="site-header">
+    <div class="container-site flex h-16 items-center justify-between gap-6">
+      <a href="index.html" class="brand" aria-label="agentfold home">
+        <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H14l6 6v8.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M14 4v4.5a1.5 1.5 0 0 0 1.5 1.5H20" stroke="#5CE0B0" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M8 13h6M8 16.5h4" stroke="#5CE0B0" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <span>agentfold</span>
+      </a>
+
+      <nav class="hidden md:block" aria-label="Primary">
+        <ul class="flex items-center gap-1">
+          <li class="dropdown">
+            <button type="button" class="nav-link" data-dropdown-toggle aria-expanded="false" aria-controls="dd-platform">
+              Platform
+              <svg class="chevron h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="dd-platform" class="dropdown-panel" hidden>
+              <a href="platform.html" class="dropdown-item">
+                <span class="dropdown-item-title">Platform overview</span>
+                <span class="dropdown-item-desc">Five pillars, and what ships today versus what's planned.</span>
+              </a>
+              <a href="routing.html" class="dropdown-item">
+                <span class="dropdown-item-title">Intelligent routing <span class="badge badge-live">Live</span></span>
+                <span class="dropdown-item-desc">Cheap model first, verify, escalate only when unsure.</span>
+              </a>
+              <a href="compile.html" class="dropdown-item">
+                <span class="dropdown-item-title">Workflow optimisation <span class="badge badge-live">Live</span></span>
+                <span class="dropdown-item-desc">Selectively compile LangGraph workflows into one cached conversation.</span>
+              </a>
+              <a href="platform.html#observability" class="dropdown-item">
+                <span class="dropdown-item-title">Observability <span class="badge badge-partial">Partial</span></span>
+                <span class="dropdown-item-desc">Event logs and a savings dashboard today; unified traces planned.</span>
+              </a>
+              <a href="platform.html#evaluation" class="dropdown-item">
+                <span class="dropdown-item-title">Evaluation <span class="badge badge-partial">Partial</span></span>
+                <span class="dropdown-item-desc">Quality gates and agreement sampling today; history planned.</span>
+              </a>
+              <a href="platform.html#governance" class="dropdown-item">
+                <span class="dropdown-item-title">Governance <span class="badge badge-partial">Partial</span></span>
+                <span class="dropdown-item-desc">Per-key budgets and rate limits today; org policies planned.</span>
+              </a>
+            </div>
+          </li>
+          <li><a href="benchmarks.html" class="nav-link">Benchmarks</a></li>
+          <li class="dropdown">
+            <button type="button" class="nav-link" data-dropdown-toggle aria-expanded="false" aria-controls="dd-developers">
+              Developers
+              <svg class="chevron h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="dd-developers" class="dropdown-panel" hidden>
+              <a href="docs.html#quickstart" class="dropdown-item">
+                <span class="dropdown-item-title">Quickstart</span>
+                <span class="dropdown-item-desc">Point an OpenAI-compatible client at the gateway.</span>
+              </a>
+              <a href="docs.html#deploy" class="dropdown-item">
+                <span class="dropdown-item-title">Deploy the gateway</span>
+                <span class="dropdown-item-desc">Docker, config file, keys, TLS.</span>
+              </a>
+              <a href="docs.html#cli" class="dropdown-item">
+                <span class="dropdown-item-title">CLI reference</span>
+                <span class="dropdown-item-desc"><code class="font-mono">analyze</code>, <code class="font-mono">bench</code>, <code class="font-mono">route</code>.</span>
+              </a>
+              <a href="#" class="dropdown-item">
+                <span class="dropdown-item-title">GitHub</span>
+                <span class="dropdown-item-desc">Source, issues and docs. Apache-2.0.</span>
+              </a>
+            </div>
+          </li>
+        </ul>
+      </nav>
+
+      <div class="flex items-center gap-2">
+        <a href="get-started.html" class="btn btn-primary btn-sm hidden md:inline-flex">Get started</a>
+        <button type="button" class="menu-toggle md:hidden" data-menu-toggle aria-controls="mobile-nav" aria-expanded="false" aria-label="Open menu">
+          <svg data-icon="open" class="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+          <svg data-icon="close" class="hidden h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <nav id="mobile-nav" class="mobile-nav md:hidden" aria-label="Mobile" hidden>
+      <div class="container-site pb-6">
+        <p class="mobile-nav-heading">Platform</p>
+        <a href="platform.html" class="mobile-nav-link">Platform overview</a>
+        <a href="routing.html" class="mobile-nav-link">Intelligent routing <span class="badge badge-live">Live</span></a>
+        <a href="compile.html" class="mobile-nav-link">Workflow optimisation <span class="badge badge-live">Live</span></a>
+        <a href="platform.html#observability" class="mobile-nav-link">Observability <span class="badge badge-partial">Partial</span></a>
+        <a href="platform.html#evaluation" class="mobile-nav-link">Evaluation <span class="badge badge-partial">Partial</span></a>
+        <a href="platform.html#governance" class="mobile-nav-link">Governance <span class="badge badge-partial">Partial</span></a>
+        <p class="mobile-nav-heading">Resources</p>
+        <a href="benchmarks.html" class="mobile-nav-link">Benchmarks</a>
+        <p class="mobile-nav-heading">Developers</p>
+        <a href="docs.html#quickstart" class="mobile-nav-link">Quickstart</a>
+        <a href="docs.html#deploy" class="mobile-nav-link">Deploy the gateway</a>
+        <a href="docs.html#cli" class="mobile-nav-link">CLI reference</a>
+        <a href="#" class="mobile-nav-link">GitHub</a>
+        <a href="get-started.html" class="btn btn-primary mt-5 w-full">Get started</a>
+      </div>
+    </nav>
+  </header>
+  <!-- ===================== /HEADER ===================== -->
+
+  <main id="main">
+    <section class="border-b border-line">
+      <div class="container-site py-14 sm:py-16">
+        <p class="eyebrow">Documentation</p>
+        <h1 class="mt-4 text-h1 font-semibold">Run, configure and measure agentfold</h1>
+        <p class="lead mt-4 max-w-prose">The essentials for the gateway and the CLI. The full guides live in the repository: <code class="font-mono text-fg">README.md</code> and <code class="font-mono text-fg">docs/gateway_deploy.md</code>.</p>
+      </div>
+    </section>
+
+    <div class="container-site grid gap-12 py-14 lg:grid-cols-[13rem_1fr] lg:gap-16">
+      <nav class="lg:sticky lg:top-24 lg:self-start" aria-label="Documentation sections">
+        <p class="footer-heading">Contents</p>
+        <ol class="mt-4 grid gap-2 text-sm">
+          <li><a href="#quickstart" class="footer-link">Quickstart</a></li>
+          <li><a href="#install" class="footer-link">Install</a></li>
+          <li><a href="#deploy" class="footer-link">Deploy the gateway</a></li>
+          <li><a href="#configuration" class="footer-link">Configuration</a></li>
+          <li><a href="#dashboard" class="footer-link">Savings dashboard</a></li>
+          <li><a href="#cli" class="footer-link">CLI reference</a></li>
+          <li><a href="#testing" class="footer-link">Testing</a></li>
+        </ol>
+        <p class="mt-6 text-xs text-faint"><a href="#" class="link">GitHub</a> · source and full guides</p>
+      </nav>
+
+      <div class="grid min-w-0 gap-20">
+        <!-- Quickstart -->
+        <section id="quickstart" aria-labelledby="qs-title">
+          <h2 id="qs-title" class="text-h2 font-semibold">Quickstart</h2>
+          <p class="mt-4 max-w-prose text-muted">Any OpenAI-compatible client works unchanged except two fields: the base URL and the key. Send the route alias as the model.</p>
+          <div class="code-block mt-6">
+            <div class="code-block-header"><span>python</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+            <pre><code><span class="tok-k">from</span> openai <span class="tok-k">import</span> OpenAI
+client = OpenAI(base_url=<span class="tok-s">"http://your-gateway:8000/v1"</span>, api_key=<span class="tok-s">"&lt;a gateway key&gt;"</span>)
+client.chat.completions.create(model=<span class="tok-s">"agentfold-auto"</span>, messages=[...])</code></pre>
+          </div>
+          <p class="mt-4 max-w-prose text-sm text-muted">This works with LangChain, LlamaIndex, CrewAI, n8n, Langflow and raw code: anything that lets you set a base URL. For a step-by-step first run in shadow mode, see <a href="get-started.html#install" class="link">Get started</a>.</p>
+        </section>
+
+        <!-- Install -->
+        <section id="install" aria-labelledby="install-title">
+          <h2 id="install-title" class="text-h2 font-semibold">Install</h2>
+          <p class="callout callout-warning mt-4 max-w-prose"><strong>Not on PyPI yet.</strong> Install from a clone of the repository. Python 3.11 or newer.</p>
+          <div class="mt-6 grid gap-4 lg:grid-cols-2">
+            <div class="code-block">
+              <div class="code-block-header"><span>gateway and providers</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+              <pre><code>pip install <span class="tok-s">".[gateway,anthropic,openai]"</span></code></pre>
+            </div>
+            <div class="code-block">
+              <div class="code-block-header"><span>development, including tests</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+              <pre><code>python -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install -e <span class="tok-s">".[dev]"</span></code></pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- Deploy -->
+        <section id="deploy" aria-labelledby="deploy-title">
+          <h2 id="deploy-title" class="text-h2 font-semibold">Deploy the gateway</h2>
+          <h3 class="mt-6 text-h3 font-semibold">With Docker</h3>
+          <div class="code-block mt-3">
+            <div class="code-block-header"><span>shell</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+            <pre><code>docker build -t agentfold-gateway .
+docker run -p 8000:8000 \
+  -e ANTHROPIC_API_KEY=sk-ant-... \
+  -e GATEWAY_EVENTS_LOG=/data/events.jsonl \
+  -v "$PWD/mygateway.json:/config/gateway.json:ro" \
+  -v agentfold-data:/data \
+  agentfold-gateway</code></pre>
+          </div>
+          <p class="mt-3 max-w-prose text-sm text-muted">Add <code class="font-mono text-fg">-e</code> lines for <code class="font-mono text-fg">AGENTFOLD_MAX_USD</code> and <code class="font-mono text-fg">GATEWAY_BUDGET_DB</code> (for example <code class="font-mono text-fg">/data/budget.db</code>) to set a spend backstop and persist per-key caps.</p>
+
+          <h3 class="mt-10 text-h3 font-semibold">Without Docker</h3>
+          <div class="code-block mt-3">
+            <div class="code-block-header"><span>shell</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+            <pre><code>pip install <span class="tok-s">".[gateway,anthropic,openai]"</span>
+AGENTFOLD_MAX_USD=100 GATEWAY_BUDGET_DB=budget.db \
+  python -m agentfold.gateway mygateway.json --host 0.0.0.0 --port 8000</code></pre>
+          </div>
+
+          <h3 class="mt-10 text-h3 font-semibold">Store keys hashed</h3>
+          <p class="mt-3 max-w-prose text-sm text-muted">Put <code class="font-mono text-fg">sha256:&lt;hex&gt;</code> in the config so it holds no plaintext. Clients still send the real key; the gateway hashes it and matches. Plaintext keys also work, for development.</p>
+          <div class="code-block mt-3">
+            <div class="code-block-header"><span>shell</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+            <pre><code>printf '%s' "sk-the-real-key" | shasum -a 256   <span class="tok-c"># -> paste as "sha256:&lt;hex&gt;"</span></code></pre>
+          </div>
+
+          <h3 class="mt-10 text-h3 font-semibold">TLS and exposure</h3>
+          <p class="mt-3 max-w-prose text-sm text-muted">The gateway serves plain HTTP. Terminate TLS at a reverse proxy such as Caddy, nginx or a load balancer, and never expose the gateway directly on the public internet.</p>
+
+          <h3 class="mt-10 text-h3 font-semibold">Scaling</h3>
+          <p class="mt-3 max-w-prose text-sm text-muted">Per-key budget caps are shared across workers through SQLite. The quality-floor controller keeps its state in memory per process, so run a single replica or use sticky routing when you use <code class="font-mono text-fg">min_agreement</code>. The event log is append-only JSONL with size-based rotation.</p>
+        </section>
+
+        <!-- Configuration -->
+        <section id="configuration" aria-labelledby="config-title">
+          <h2 id="config-title" class="text-h2 font-semibold">Configuration</h2>
+          <p class="mt-4 max-w-prose text-muted">One JSON file with three parts: <strong class="font-medium text-fg">routes</strong> (model aliases), <strong class="font-medium text-fg">keys</strong> (per-key policy) and <strong class="font-medium text-fg">prices</strong>. Every model a route references needs a price, built in or configured, or the gateway refuses to start.</p>
+          <div class="code-block mt-6">
+            <div class="code-block-header"><span>mygateway.json</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+            <pre><code>{
+  <span class="tok-s">"routes"</span>: {
+    <span class="tok-s">"agentfold-auto"</span>: {
+      <span class="tok-s">"cheap"</span>: <span class="tok-s">"anthropic/claude-haiku-5-5"</span>,
+      <span class="tok-s">"full"</span>:  <span class="tok-s">"anthropic/claude-sonnet-5-5"</span>,
+      <span class="tok-s">"verifier"</span>: <span class="tok-s">"binary"</span>,
+      <span class="tok-s">"agreement"</span>: <span class="tok-s">"llm"</span>,
+      <span class="tok-s">"agreement_model"</span>: <span class="tok-s">"claude-sonnet-5-5"</span>,
+      <span class="tok-s">"cache"</span>: <span class="tok-k">false</span>
+    }
+  },
+  <span class="tok-s">"keys"</span>: {
+    <span class="tok-s">"sha256:&lt;hex of the real key&gt;"</span>: {
+      <span class="tok-s">"mode"</span>: <span class="tok-s">"shadow"</span>,
+      <span class="tok-s">"route"</span>: <span class="tok-s">"agentfold-auto"</span>,
+      <span class="tok-s">"monthly_cap_usd"</span>: 500,
+      <span class="tok-s">"on_cap"</span>: <span class="tok-s">"fail_open"</span>,
+      <span class="tok-s">"rpm"</span>: 600,
+      <span class="tok-s">"min_agreement"</span>: 0.95,
+      <span class="tok-s">"monitor_sample"</span>: 0.1
+    }
+  },
+  <span class="tok-s">"prices"</span>: {
+    <span class="tok-s">"gpt-4o"</span>: { <span class="tok-s">"input"</span>: 2.50, <span class="tok-s">"cache_read"</span>: 1.25, <span class="tok-s">"cache_write"</span>: 2.50, <span class="tok-s">"output"</span>: 10.00 }
+  }
+}</code></pre>
+          </div>
+
+          <h3 class="mt-10 text-h3 font-semibold">Route options</h3>
+          <div class="table-wrap mt-3" tabindex="0" role="region" aria-label="Route options">
+            <table class="table-data min-w-[34rem]">
+              <thead><tr><th scope="col">Key</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
+              <tbody>
+                <tr><th scope="row" class="font-mono" data-config-key>cheap</th><td class="font-mono text-muted">required</td><td class="whitespace-normal text-muted">Cheap tier, as <code class="font-mono">provider/model</code>: <code class="font-mono">anthropic/</code> (default), <code class="font-mono">openai/</code> or <code class="font-mono">gemini/</code></td></tr>
+                <tr><th scope="row" class="font-mono" data-config-key>full</th><td class="font-mono text-muted">required</td><td class="whitespace-normal text-muted">Full tier, same format</td></tr>
+                <tr><th scope="row" class="font-mono" data-config-key>verifier</th><td class="font-mono text-muted">heuristic</td><td class="whitespace-normal text-muted"><code class="font-mono">heuristic</code>, <code class="font-mono">binary</code>, <code class="font-mono">scored</code> or <code class="font-mono">off</code>. <code class="font-mono">binary</code> is the benchmarked setting.</td></tr>
+                <tr><th scope="row" class="font-mono" data-config-key>agreement</th><td class="font-mono text-muted">heuristic</td><td class="whitespace-normal text-muted">Quality judge for shadow mode and the floor: <code class="font-mono">heuristic</code>, <code class="font-mono">llm</code> or <code class="font-mono">off</code></td></tr>
+                <tr><th scope="row" class="font-mono" data-config-key>agreement_model</th><td class="font-mono text-muted">cheap model</td><td class="whitespace-normal text-muted">Model for the <code class="font-mono">llm</code> judge; must be one of the route's models. The full model gives a stronger signal.</td></tr>
+                <tr><th scope="row" class="font-mono" data-config-key>cache</th><td class="font-mono text-muted">false</td><td class="whitespace-normal text-muted">Pass provider prompt caching through. Helps large repeated prefixes; adds a small cache-write premium otherwise.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3 class="mt-10 text-h3 font-semibold">Key options</h3>
+          <div class="table-wrap mt-3" tabindex="0" role="region" aria-label="Key options">
+            <table class="table-data min-w-[34rem]">
+              <thead><tr><th scope="col">Key</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
+              <tbody>
+                <tr><th scope="row" class="font-mono" data-config-key>route</th><td class="font-mono text-muted">required</td><td class="whitespace-normal text-muted">The route alias this key may use</td></tr>
+                <tr><th scope="row" class="font-mono" data-config-key>mode</th><td class="font-mono text-muted">active</td><td class="whitespace-normal text-muted"><code class="font-mono">shadow</code> or <code class="font-mono">active</code>. Set <code class="font-mono">shadow</code> explicitly to measure first.</td></tr>
+                <tr><th scope="row" class="font-mono" data-config-key>monthly_cap_usd</th><td class="font-mono text-muted">none</td><td class="whitespace-normal text-muted">Monthly spend cap for the key; persisted when the budget database is set</td></tr>
+                <tr><th scope="row" class="font-mono" data-config-key>on_cap</th><td class="font-mono text-muted">fail_open</td><td class="whitespace-normal text-muted"><code class="font-mono">fail_open</code> sends to the full model; <code class="font-mono">reject</code> returns 402</td></tr>
+                <tr><th scope="row" class="font-mono" data-config-key>rpm</th><td class="font-mono text-muted">0</td><td class="whitespace-normal text-muted">Requests per minute; 0 is unlimited</td></tr>
+                <tr><th scope="row" class="font-mono" data-config-key>min_agreement</th><td class="font-mono text-muted">none</td><td class="whitespace-normal text-muted">Active-mode quality floor; routing tightens when sampled agreement drops below it</td></tr>
+                <tr><th scope="row" class="font-mono" data-config-key>monitor_sample</th><td class="font-mono text-muted">0.1</td><td class="whitespace-normal text-muted">Fraction of active requests sampled to measure agreement</td></tr>
+                <tr><th scope="row" class="font-mono" data-config-key>stream_passthrough</th><td class="font-mono text-muted">false</td><td class="whitespace-normal text-muted">Streamed calls skip routing and go straight to the full model</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3 class="mt-10 text-h3 font-semibold">Environment variables</h3>
+          <div class="table-wrap mt-3" tabindex="0" role="region" aria-label="Environment variables">
+            <table class="table-data min-w-[34rem]">
+              <thead><tr><th scope="col">Variable</th><th scope="col">Meaning</th></tr></thead>
+              <tbody>
+                <tr><th scope="row" class="font-mono">ANTHROPIC_API_KEY</th><td class="whitespace-normal text-muted">Provider keys; also <code class="font-mono">OPENAI_API_KEY</code> and <code class="font-mono">GEMINI_API_KEY</code>. Never logged.</td></tr>
+                <tr><th scope="row" class="font-mono">AGENTFOLD_MAX_USD</th><td class="whitespace-normal text-muted">Process-wide spend backstop. Set it high and rely on per-key caps.</td></tr>
+                <tr><th scope="row" class="font-mono">GATEWAY_BUDGET_DB</th><td class="whitespace-normal text-muted">SQLite path for per-key caps that survive restarts</td></tr>
+                <tr><th scope="row" class="font-mono">GATEWAY_EVENTS_LOG</th><td class="whitespace-normal text-muted">Per-request event log; feeds the dashboard</td></tr>
+                <tr><th scope="row" class="font-mono">GATEWAY_EVENTS_MAX_BYTES</th><td class="whitespace-normal text-muted">Rotate the event log at this size; 0 never rotates</td></tr>
+                <tr><th scope="row" class="font-mono">GATEWAY_HOST</th><td class="whitespace-normal text-muted">Bind address; also <code class="font-mono">GATEWAY_PORT</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Dashboard -->
+        <section id="dashboard" aria-labelledby="dash-title">
+          <h2 id="dash-title" class="text-h2 font-semibold">Savings dashboard</h2>
+          <p class="mt-4 max-w-prose text-muted">Reads the event log and reports the saving, the tier split, measured cheap-versus-full agreement, active escalation, quality-floor forcing and error counts.</p>
+          <div class="code-block mt-6">
+            <div class="code-block-header"><span>shell</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+            <pre><code>python -m agentfold.gateway.dashboard /data/events.jsonl --by-key \
+  --since 2026-11-01T00:00:00+00:00            <span class="tok-c"># window / per-tenant breakdown</span>
+python -m agentfold.gateway.dashboard /data/events.jsonl --html report.html</code></pre>
+          </div>
+          <p class="mt-3 max-w-prose text-sm text-muted">Filter with <code class="font-mono text-fg">--since</code>, <code class="font-mono text-fg">--until</code>, <code class="font-mono text-fg">--route</code> and <code class="font-mono text-fg">--key</code> (matches trailing characters).</p>
+        </section>
+
+        <!-- CLI -->
+        <section id="cli" aria-labelledby="cli-title">
+          <h2 id="cli-title" class="text-h2 font-semibold">CLI reference</h2>
+          <p class="mt-4 max-w-prose text-muted">Graphs are given as <code class="font-mono text-fg">module.path:attr</code>. Every command accepts <code class="font-mono text-fg">--json</code> for machine-readable output and <code class="font-mono text-fg">--prices</code> to override the price table. Live runs use <code class="font-mono text-fg">--provider anthropic</code>; the default <code class="font-mono text-fg">fake</code> provider runs offline.</p>
+          <div class="code-block mt-6">
+            <div class="code-block-header"><span>shell</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+            <pre><code><span class="tok-c"># Will this graph compile? Reasons mapped to Proposition 1 + a cost estimate.</span>
+agentfold analyze examples.graphs.plan_execute:graph
+
+<span class="tok-c"># Measure separate vs compiled on your golden set; non-zero exit if quality drops.</span>
+agentfold bench examples.graphs.linear:graph --dataset golden.jsonl \
+    --metric exact --max-quality-drop 0.05
+
+<span class="tok-c"># Both levers at once on one QA set.</span>
+agentfold route examples.graphs.linear:graph --dataset qa.jsonl \
+    --cheap-model claude-haiku-5-5 --full-model claude-sonnet-5-5 --provider anthropic</code></pre>
+          </div>
+
+          <div class="mt-8 grid gap-6">
+            <div class="table-wrap" tabindex="0" role="region" aria-label="analyze options">
+              <table class="table-data min-w-[34rem]">
+                <thead><tr><th scope="col">agentfold analyze</th><th scope="col">Meaning</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row" class="font-mono">--trace-inputs</th><td class="whitespace-normal text-muted">JSON list of inputs to trace, to resolve dynamic router targets</td></tr>
+                  <tr><th scope="row" class="font-mono">--measurement</th><td class="whitespace-normal text-muted">JSON file with measured separate and compiled usage, for the cost estimate</td></tr>
+                  <tr><th scope="row" class="font-mono">--route-dataset</th><td class="whitespace-normal text-muted">JSONL QA set to also audit routing headroom, cheap versus full</td></tr>
+                  <tr><th scope="row" class="font-mono">--cheap-model, --full-model</th><td class="whitespace-normal text-muted">Models for the optional routing survey</td></tr>
+                  <tr><th scope="row" class="font-mono">--max-usd</th><td class="whitespace-normal text-muted">Per-tier spend cap for the survey (default 5)</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="bench options">
+              <table class="table-data min-w-[34rem]">
+                <thead><tr><th scope="col">agentfold bench</th><th scope="col">Meaning</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row" class="font-mono">--dataset</th><td class="whitespace-normal text-muted">Required. Golden set JSONL of input and reference</td></tr>
+                  <tr><th scope="row" class="font-mono">--metric</th><td class="whitespace-normal text-muted"><code class="font-mono">exact</code>, <code class="font-mono">contains</code> or <code class="font-mono">none</code></td></tr>
+                  <tr><th scope="row" class="font-mono">--max-quality-drop</th><td class="whitespace-normal text-muted">Largest allowed quality drop before a non-zero exit (default 0.05)</td></tr>
+                  <tr><th scope="row" class="font-mono">--trials</th><td class="whitespace-normal text-muted">Repeat each example (default 1)</td></tr>
+                  <tr><th scope="row" class="font-mono">--model, --default-model</th><td class="whitespace-normal text-muted">Model id, otherwise inferred from the graph; model for nodes that declare none</td></tr>
+                  <tr><th scope="row" class="font-mono">--reference-key</th><td class="whitespace-normal text-muted">Example field holding the reference (default <code class="font-mono">reference</code>)</td></tr>
+                  <tr><th scope="row" class="font-mono">--max-usd</th><td class="whitespace-normal text-muted">Per-mode spend cap (default 5)</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="route options">
+              <table class="table-data min-w-[34rem]">
+                <thead><tr><th scope="col">agentfold route</th><th scope="col">Meaning</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row" class="font-mono">--dataset</th><td class="whitespace-normal text-muted">Required. JSONL of question, answer and kind (mc, numeric or text)</td></tr>
+                  <tr><th scope="row" class="font-mono">--cheap-model, --full-model</th><td class="whitespace-normal text-muted">The routing pair (defaults: Haiku 5.5 and Sonnet 5.5)</td></tr>
+                  <tr><th scope="row" class="font-mono">--compile-model</th><td class="whitespace-normal text-muted">Model for the compile bench; otherwise the full model</td></tr>
+                  <tr><th scope="row" class="font-mono">--metric, --reference-key</th><td class="whitespace-normal text-muted">As for <code class="font-mono">bench</code></td></tr>
+                  <tr><th scope="row" class="font-mono">--max-usd</th><td class="whitespace-normal text-muted">Per-role spend cap (default 5)</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- Testing -->
+        <section id="testing" aria-labelledby="testing-title">
+          <h2 id="testing-title" class="text-h2 font-semibold">Testing</h2>
+          <p class="mt-4 max-w-prose text-muted">Unit tests use a fake LLM and run offline. Real-provider tests are opt-in because they cost money. Every LLM call goes through one budgeted, logged client that stops at <code class="font-mono text-fg">AGENTFOLD_MAX_USD</code> (default 5).</p>
+          <div class="code-block mt-6">
+            <div class="code-block-header"><span>shell</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+            <pre><code>ruff check . &amp;&amp; mypy agentfold &amp;&amp; pytest     <span class="tok-c"># unit tests use a FakeLLM (offline)</span>
+pytest --live                                <span class="tok-c"># also runs real-provider tests (costs money)</span></code></pre>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- ===================== FOOTER (canonical: copy verbatim to every page) ===================== -->
+  <footer class="site-footer">
+    <div class="container-site">
+      <div class="grid gap-10 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+        <div>
+          <p class="brand">agentfold</p>
+          <p class="mt-3 max-w-xs">The control plane for AI inference optimisation. Open source under Apache-2.0.</p>
+        </div>
+        <div>
+          <p class="footer-heading">Platform</p>
+          <ul class="mt-4 space-y-2.5">
+            <li><a href="platform.html" class="footer-link">Overview</a></li>
+            <li><a href="routing.html" class="footer-link">Intelligent routing</a></li>
+            <li><a href="compile.html" class="footer-link">Workflow optimisation</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="footer-heading">Resources</p>
+          <ul class="mt-4 space-y-2.5">
+            <li><a href="benchmarks.html" class="footer-link">Benchmarks</a></li>
+            <li><a href="docs.html" class="footer-link">Documentation</a></li>
+            <li><a href="#" class="footer-link">GitHub</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="footer-heading">Project</p>
+          <ul class="mt-4 space-y-2.5">
+            <li><a href="get-started.html" class="footer-link">Get started</a></li>
+            <li><a href="get-started.html#audit" class="footer-link">Request an audit</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="mt-12 flex flex-col gap-2 border-t border-line pt-6 text-xs text-faint md:flex-row md:justify-between">
+        <p>Built by Trayush Tiwary and agentfold contributors.</p>
+        <p>No production users yet. All figures are measured on benchmarks.</p>
+      </div>
+    </div>
+  </footer>
+  <!-- ===================== /FOOTER ===================== -->
+</body>
+</html>

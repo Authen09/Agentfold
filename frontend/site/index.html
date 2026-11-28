@@ -295,7 +295,7 @@
           <div class="card is-active" data-pillar-detail="routing" data-status="live">
             <div class="flex flex-wrap items-center gap-3"><h3 class="text-h3 font-semibold">Intelligent routing</h3><span class="badge badge-live">Live</span></div>
             <div class="mt-4 grid gap-6 md:grid-cols-2">
-              <ul class="check-list"><li>Cheap model first; a verifier decides whether to escalate to the full model</li><li>Cross-provider routes: Anthropic, OpenAI, Gemini</li><li>Shadow mode, active mode, and an optional quality floor</li><li>Streaming, tool calls and multi-turn tool calls</li></ul>
+              <ul class="check-list"><li>Cheap model first; a verifier decides whether to escalate to the full model</li><li>Cross-provider routes: Anthropic, OpenAI, Gemini</li><li>Shadow mode, active mode, and an optional quality floor</li><li>Streaming and tool calls are proxied correctly; tool-call requests go straight to the full model</li></ul>
               <ul class="check-list plan-list"><li>Next: a stronger escalation signal. Our first recalibration attempt cost more, so the simple verifier stays.</li><li>Next: shared controller state across replicas</li></ul>
             </div>
           </div>
@@ -343,7 +343,7 @@
             <li><strong>Cross-provider routing</strong>, for example a free Gemini tier in front of Claude</li>
             <li><strong>Shadow mode</strong>: measure the saving on your own traffic at zero quality risk</li>
             <li><strong>Quality floor</strong>: in active mode, routing tightens automatically if sampled agreement drops</li>
-            <li><strong>Per-key budgets and rate limits</strong>, hashed keys, streaming and tool calls</li>
+            <li><strong>Per-key budgets and rate limits</strong> and hashed keys. Tool-call requests skip routing and go to the full model.</li>
           </ul>
           <a href="routing.html" class="btn btn-secondary mt-8">Explore intelligent routing</a>
         </div>
@@ -364,7 +364,7 @@
             <li class="route-step"><span class="route-step-num">1</span><div class="pb-3"><p class="font-medium">Incoming request</p><p class="text-sm text-muted">Any OpenAI-compatible client, <code class="font-mono">model="agentfold-auto"</code></p></div></li>
 
             <li class="route-step" data-mode-only="active" data-tone="mint"><span class="route-step-num">2</span><div class="pb-3"><p class="font-medium">Cheap model answers</p><p class="text-sm text-muted">for example Haiku 5.5, or Gemini Flash Lite on a free tier</p></div></li>
-            <li class="route-step" data-mode-only="active" data-tone="blue"><span class="route-step-num">3</span><div class="pb-3"><p class="font-medium">Verifier checks it</p><p class="text-sm text-muted">a cheap yes/no self-check: is this answer correct?</p></div></li>
+            <li class="route-step" data-mode-only="active" data-tone="blue"><span class="route-step-num">3</span><div class="pb-3"><p class="font-medium">Verifier checks it</p><p class="text-sm text-muted">a free heuristic by default, or a cheap yes/no self-check (the benchmarked setting)</p></div></li>
             <li class="route-step" data-mode-only="active" data-branch="accept" data-tone="mint"><span class="route-step-num">4</span><div class="pb-3"><p class="font-medium">Yes: return the cheap answer</p><p class="text-sm text-muted">the full model is never called</p></div></li>
             <li class="route-step" data-mode-only="active" data-branch="escalate" data-tone="blue"><span class="route-step-num">4</span><div class="pb-1"><p class="font-medium">No: escalate to the full model</p><p class="text-sm text-muted">for example Sonnet 5.5; its answer is returned</p></div></li>
 

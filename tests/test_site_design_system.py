@@ -232,13 +232,7 @@ def test_font_preload_is_skipped_when_opened_from_disk() -> None:
 
 # Pages in the agreed IA (frontend/REDESIGN_AUDIT.md) that later phases will build.
 # Remove each entry when its page lands; the test below forces that.
-PENDING_PAGES = {
-    "platform.html": "phase 4",
-    "routing.html": "phase 4",
-    "compile.html": "phase 4",
-    "benchmarks.html": "phase 4",
-    "docs.html": "phase 4",
-}
+PENDING_PAGES: dict[str, str] = {}
 
 
 def _pages() -> list[Path]:

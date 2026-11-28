@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Benchmarks — agentfold</title>
+  <meta name="description" content="Every agentfold benchmark: routing versus baselines, a failed verifier recalibration, and all 10 compile workflows under two judges, with method, limits and null results.">
+  <meta name="theme-color" content="#090B0F">
+  <script>
+    document.documentElement.classList.add("js");
+    if (location.protocol !== "file:") {
+      var preload = document.createElement("link");
+      preload.rel = "preload"; preload.as = "font"; preload.type = "font/woff2";
+      preload.crossOrigin = "anonymous"; preload.href = "assets/fonts/Geist-Variable.woff2";
+      document.head.appendChild(preload);
+    }
+  </script>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+  <script src="assets/js/site.js" defer></script>
+</head>
+<body>
+  <a href="#main" class="skip-link">Skip to content</a>
+
+  <!-- ===================== HEADER (canonical: copy verbatim to every page) ===================== -->
+  <header class="site-header">
+    <div class="container-site flex h-16 items-center justify-between gap-6">
+      <a href="index.html" class="brand" aria-label="agentfold home">
+        <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H14l6 6v8.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M14 4v4.5a1.5 1.5 0 0 0 1.5 1.5H20" stroke="#5CE0B0" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M8 13h6M8 16.5h4" stroke="#5CE0B0" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <span>agentfold</span>
+      </a>
+
+      <nav class="hidden md:block" aria-label="Primary">
+        <ul class="flex items-center gap-1">
+          <li class="dropdown">
+            <button type="button" class="nav-link" data-dropdown-toggle aria-expanded="false" aria-controls="dd-platform">
+              Platform
+              <svg class="chevron h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="dd-platform" class="dropdown-panel" hidden>
+              <a href="platform.html" class="dropdown-item">
+                <span class="dropdown-item-title">Platform overview</span>
+                <span class="dropdown-item-desc">Five pillars, and what ships today versus what's planned.</span>
+              </a>
+              <a href="routing.html" class="dropdown-item">
+                <span class="dropdown-item-title">Intelligent routing <span class="badge badge-live">Live</span></span>
+                <span class="dropdown-item-desc">Cheap model first, verify, escalate only when unsure.</span>
+              </a>
+              <a href="compile.html" class="dropdown-item">
+                <span class="dropdown-item-title">Workflow optimisation <span class="badge badge-live">Live</span></span>
+                <span class="dropdown-item-desc">Selectively compile LangGraph workflows into one cached conversation.</span>
+              </a>
+              <a href="platform.html#observability" class="dropdown-item">
+                <span class="dropdown-item-title">Observability <span class="badge badge-partial">Partial</span></span>
+                <span class="dropdown-item-desc">Event logs and a savings dashboard today; unified traces planned.</span>
+              </a>
+              <a href="platform.html#evaluation" class="dropdown-item">
+                <span class="dropdown-item-title">Evaluation <span class="badge badge-partial">Partial</span></span>
+                <span class="dropdown-item-desc">Quality gates and agreement sampling today; history planned.</span>
+              </a>
+              <a href="platform.html#governance" class="dropdown-item">
+                <span class="dropdown-item-title">Governance <span class="badge badge-partial">Partial</span></span>
+                <span class="dropdown-item-desc">Per-key budgets and rate limits today; org policies planned.</span>
+              </a>
+            </div>
+          </li>
+          <li><a href="benchmarks.html" class="nav-link" aria-current="page">Benchmarks</a></li>
+          <li class="dropdown">
+            <button type="button" class="nav-link" data-dropdown-toggle aria-expanded="false" aria-controls="dd-developers">
+              Developers
+              <svg class="chevron h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="dd-developers" class="dropdown-panel" hidden>
+              <a href="docs.html#quickstart" class="dropdown-item">
+                <span class="dropdown-item-title">Quickstart</span>
+                <span class="dropdown-item-desc">Point an OpenAI-compatible client at the gateway.</span>
+              </a>
+              <a href="docs.html#deploy" class="dropdown-item">
+                <span class="dropdown-item-title">Deploy the gateway</span>
+                <span class="dropdown-item-desc">Docker, config file, keys, TLS.</span>
+              </a>
+              <a href="docs.html#cli" class="dropdown-item">
+                <span class="dropdown-item-title">CLI reference</span>
+                <span class="dropdown-item-desc"><code class="font-mono">analyze</code>, <code class="font-mono">bench</code>, <code class="font-mono">route</code>.</span>
+              </a>
+              <a href="#" class="dropdown-item">
+                <span class="dropdown-item-title">GitHub</span>
+                <span class="dropdown-item-desc">Source, issues and docs. Apache-2.0.</span>
+              </a>
+            </div>
+          </li>
+        </ul>
+      </nav>
+
+      <div class="flex items-center gap-2">
+        <a href="get-started.html" class="btn btn-primary btn-sm hidden md:inline-flex">Get started</a>
+        <button type="button" class="menu-toggle md:hidden" data-menu-toggle aria-controls="mobile-nav" aria-expanded="false" aria-label="Open menu">
+          <svg data-icon="open" class="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+          <svg data-icon="close" class="hidden h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <nav id="mobile-nav" class="mobile-nav md:hidden" aria-label="Mobile" hidden>
+      <div class="container-site pb-6">
+        <p class="mobile-nav-heading">Platform</p>
+        <a href="platform.html" class="mobile-nav-link">Platform overview</a>
+        <a href="routing.html" class="mobile-nav-link">Intelligent routing <span class="badge badge-live">Live</span></a>
+        <a href="compile.html" class="mobile-nav-link">Workflow optimisation <span class="badge badge-live">Live</span></a>
+        <a href="platform.html#observability" class="mobile-nav-link">Observability <span class="badge badge-partial">Partial</span></a>
+        <a href="platform.html#evaluation" class="mobile-nav-link">Evaluation <span class="badge badge-partial">Partial</span></a>
+        <a href="platform.html#governance" class="mobile-nav-link">Governance <span class="badge badge-partial">Partial</span></a>
+        <p class="mobile-nav-heading">Resources</p>
+        <a href="benchmarks.html" class="mobile-nav-link" aria-current="page">Benchmarks</a>
+        <p class="mobile-nav-heading">Developers</p>
+        <a href="docs.html#quickstart" class="mobile-nav-link">Quickstart</a>
+        <a href="docs.html#deploy" class="mobile-nav-link">Deploy the gateway</a>
+        <a href="docs.html#cli" class="mobile-nav-link">CLI reference</a>
+        <a href="#" class="mobile-nav-link">GitHub</a>
+        <a href="get-started.html" class="btn btn-primary mt-5 w-full">Get started</a>
+      </div>
+    </nav>
+  </header>
+  <!-- ===================== /HEADER ===================== -->
+
+  <main id="main">
+    <section class="border-b border-line">
+      <div class="container-site py-16 sm:py-20">
+        <p class="eyebrow">Benchmarks</p>
+        <h1 class="mt-5 max-w-4xl text-h1 font-semibold">Every number we publish, with its method, its limits, and the experiments that failed.</h1>
+        <p class="lead mt-5 max-w-prose">All results are measured on benchmark datasets, not on customer traffic. There are no production users yet.</p>
+      </div>
+    </section>
+
+    <div class="container-site grid gap-12 py-14 lg:grid-cols-[13rem_1fr] lg:gap-16">
+      <nav class="lg:sticky lg:top-24 lg:self-start" aria-label="On this page">
+        <p class="footer-heading">On this page</p>
+        <ol class="mt-4 grid gap-2 text-sm">
+          <li><a href="#summary" class="footer-link">Summary</a></li>
+          <li><a href="#routing-benchmark" class="footer-link">Routing</a></li>
+          <li><a href="#recalibration" class="footer-link">Verifier recalibration</a></li>
+          <li><a href="#compile-benchmark" class="footer-link">Compile</a></li>
+          <li><a href="#method" class="footer-link">Method and caveats</a></li>
+          <li><a href="#not-measured" class="footer-link">Not yet measured</a></li>
+          <li><a href="#null-results" class="footer-link">Null results</a></li>
+        </ol>
+      </nav>
+
+      <div class="grid min-w-0 gap-20">
+        <!-- Summary -->
+        <section id="summary" aria-labelledby="summary-title">
+          <h2 id="summary-title" class="text-h2 font-semibold">Summary</h2>
+          <div class="mt-6 grid gap-4 md:grid-cols-2">
+            <article class="card">
+              <p class="eyebrow">Routing</p>
+              <p class="metric mt-4">26.9%</p>
+              <p class="metric-label">lower cost than always calling the full model, at identical measured quality</p>
+              <p class="metric-context">119 mixed reasoning questions, one trial. 95% CI on the saving: 15.0–40.8%. The verifier over-escalates, so most of the possible saving is unclaimed.</p>
+            </article>
+            <article class="card">
+              <p class="eyebrow">Compile</p>
+              <p class="metric mt-4">≈30%</p>
+              <p class="metric-label">average input-cost saving, cheaper in 9 of 10 workflow patterns</p>
+              <p class="metric-context">Quality held in 3 of 10 under the independent judge and clearly fell in 4. Unconditional compilation is not safe; selective compilation is the product.</p>
+            </article>
+          </div>
+        </section>
+
+        <!-- Routing -->
+        <section id="routing-benchmark" aria-labelledby="routing-title">
+          <p class="eyebrow">Routing</p>
+          <h2 id="routing-title" class="mt-3 text-h2 font-semibold">Cascade versus baselines</h2>
+          <p class="mt-4 max-w-prose text-muted">119 questions from GSM8K, BBH and MMLU-Pro, with Haiku 5.5 as the cheap model and Sonnet 5.5 as the full model. One live pass recorded the cheap answer, the full answer and a verifier verdict for every item; each strategy is computed from those records with the same deterministic scorer. The cascade's cost includes its verifier.</p>
+          <div class="table-wrap mt-6" tabindex="0" role="region" aria-label="Routing benchmark results">
+            <table class="table-data min-w-[36rem]">
+              <thead><tr><th scope="col">Strategy</th><th scope="col" class="num">Quality</th><th scope="col" class="num">Cost</th><th scope="col" class="num">Sent to full model</th></tr></thead>
+              <tbody>
+                <tr data-strategy="always-cheap"><th scope="row">Always cheap</th><td class="num" data-field="quality">0.706</td><td class="num" data-field="cost">$0.0050</td><td class="num" data-field="full_rate">0%</td></tr>
+                <tr data-strategy="naive-heuristic"><th scope="row">Length heuristic</th><td class="num" data-field="quality">0.773</td><td class="num" data-field="cost">$0.0719</td><td class="num" data-field="full_rate">49%</td></tr>
+                <tr data-strategy="cascade"><th scope="row" class="font-medium text-mint">agentfold cascade</th><td class="num" data-field="quality">0.882</td><td class="num" data-field="cost">$0.0782</td><td class="num" data-field="full_rate">58%</td></tr>
+                <tr data-strategy="always-full"><th scope="row">Always full</th><td class="num" data-field="quality">0.882</td><td class="num" data-field="cost">$0.1070</td><td class="num" data-field="full_rate">100%</td></tr>
+                <tr data-strategy="oracle"><th scope="row">Oracle (ceiling)</th><td class="num" data-field="quality">0.916</td><td class="num" data-field="cost">$0.0324</td><td class="num" data-field="full_rate">21%</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="mt-6 grid gap-4 lg:grid-cols-3">
+            <p class="callout"><strong>Gate passed.</strong> The bar was quality of at least 0.856 (0.97 × the full model's score), cheaper than always-full, and better than the length heuristic. The cascade scored 0.882, cost 26.9% less, and beat the heuristic's 0.773.</p>
+            <p class="callout"><strong>Uncertainty.</strong> Bootstrap with 5000 resamples: the cost saving's 95% interval is 15.0–40.8%, which excludes zero. Cascade and full-model quality are statistically indistinguishable.</p>
+            <p class="callout callout-warning"><strong>Where it stops.</strong> The verifier sent 58% of questions to the full model when the oracle shows only 21% needed it, capturing 38.5% of the oracle's available saving.</p>
+          </div>
+          <p class="mt-4 font-mono text-xs text-faint">Source: docs/route_results.md · per-item results with raw answers in docs/route_results.jsonl, re-gradeable offline</p>
+        </section>
+
+        <!-- Phase 8 -->
+        <section id="recalibration" aria-labelledby="recal-title">
+          <p class="eyebrow">Negative result</p>
+          <h2 id="recal-title" class="mt-3 text-h2 font-semibold">Verifier recalibration made routing more expensive</h2>
+          <p class="mt-4 max-w-prose text-muted">To cut over-escalation we tried a graded verifier: the cheap model rates its own confidence from 0 to 100, and a threshold learned on a training half decides escalation. Reported on the held-out test half and on all 119 items.</p>
+          <div class="table-wrap mt-6" tabindex="0" role="region" aria-label="Verifier recalibration results">
+            <table class="table-data min-w-[36rem]">
+              <thead><tr><th scope="col">Split</th><th scope="col">Strategy</th><th scope="col" class="num">Quality</th><th scope="col" class="num">Cost</th><th scope="col" class="num">Sent to full model</th></tr></thead>
+              <tbody>
+                <tr data-p8="test-binary"><th scope="row">Test (60)</th><td>binary cascade</td><td class="num" data-field="quality">0.900</td><td class="num" data-field="cost">$0.0415</td><td class="num" data-field="full_rate">63%</td></tr>
+                <tr data-p8="test-calibrated"><th scope="row">Test (60)</th><td class="text-danger">calibrated</td><td class="num" data-field="quality">0.900</td><td class="num text-danger" data-field="cost">$0.0503</td><td class="num text-danger" data-field="full_rate">82%</td></tr>
+                <tr data-p8="full-binary"><th scope="row">All (119)</th><td>binary cascade</td><td class="num" data-field="quality">0.882</td><td class="num" data-field="cost">$0.0782</td><td class="num" data-field="full_rate">58%</td></tr>
+                <tr data-p8="full-calibrated"><th scope="row">All (119)</th><td class="text-danger">calibrated</td><td class="num" data-field="quality">0.874</td><td class="num text-danger" data-field="cost">$0.0999</td><td class="num text-danger" data-field="full_rate">82%</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="mt-6 grid gap-4 lg:grid-cols-2">
+            <p class="callout callout-danger"><strong>Why it failed.</strong> Self-reported confidence barely separates right from wrong answers: a mean score of 26.4 when the cheap answer was right versus 19.2 when wrong, with a median of 5 for both. To hold quality, the calibrator had to escalate almost everything.</p>
+            <p class="callout"><strong>What we kept.</strong> The binary yes/no verifier remains the recommended setting. A better signal (token log-probabilities, a different verifier model, or a small learned classifier) is a new experiment, not a tweak.</p>
+          </div>
+          <p class="mt-4 font-mono text-xs text-faint">Source: docs/route_phase8.md</p>
+        </section>
+
+        <!-- Compile -->
+        <section id="compile-benchmark" aria-labelledby="compile-title">
+          <p class="eyebrow">Compile</p>
+          <h2 id="compile-title" class="mt-3 text-h2 font-semibold">All 10 workflow patterns, two judges</h2>
+          <p class="mt-4 max-w-prose text-muted">Each pattern ran in two modes: separate (each agent re-sends the task and prior outputs) and compiled (one growing, cached conversation). Haiku 5.5 was the worker. Two judges graded identical captured outputs in randomised order: Sonnet 5.5 as the independent judge, and Haiku 5.5 grading its own model's outputs. No-loss is the share of examples where compiled was judged better or equal; records are compiled wins–losses out of 30.</p>
+          <div class="mt-6 flex flex-wrap items-center gap-3">
+            <div class="toggle-group" role="group" aria-label="Filter workflows by verdict" data-filter-group data-filter-target="compile-table">
+              <button type="button" data-filter="all" aria-pressed="true">All <span class="font-mono text-faint" data-count="all"></span></button>
+              <button type="button" data-filter="helps" aria-pressed="false">Compile helps <span class="font-mono text-faint" data-count="helps"></span></button>
+              <button type="button" data-filter="mixed" aria-pressed="false">Mixed <span class="font-mono text-faint" data-count="mixed"></span></button>
+              <button type="button" data-filter="hurts" aria-pressed="false">Compile hurts <span class="font-mono text-faint" data-count="hurts"></span></button>
+            </div>
+            <p class="sr-only" aria-live="polite" data-filter-status></p>
+          </div>
+          <div class="table-wrap mt-4" tabindex="0" role="region" aria-label="Compile benchmark results, all 10 workflows">
+            <table class="table-data compile-table min-w-[44rem]" id="compile-table">
+              <thead><tr><th scope="col">Workflow</th><th scope="col" class="num">Input-cost saving</th><th scope="col" class="num">No-loss · Sonnet 5.5 (independent)</th><th scope="col" class="num">No-loss · Haiku 5.5 (self-judge)</th><th scope="col">Verdict</th></tr></thead>
+              <tbody>
+                <tr data-workflow="research_report" data-verdict="helps"><th scope="row" class="font-mono">research_report</th><td class="num" data-field="savings">+45.1%</td><td class="num"><span data-field="sonnet">83%</span> <span class="sub">(<span data-field="sonnet_record">25–5</span>)</span></td><td class="num"><span data-field="haiku">53%</span> <span class="sub">(<span data-field="haiku_record">16–14</span>)</span></td><td><span class="badge badge-helps">✓ helps</span></td></tr>
+                <tr data-workflow="self_correct_extraction" data-verdict="helps"><th scope="row" class="font-mono">self_correct_extraction</th><td class="num" data-field="savings">+14.9%</td><td class="num"><span data-field="sonnet">70%</span> <span class="sub">(<span data-field="sonnet_record">21–9</span>)</span></td><td class="num"><span data-field="haiku">33%</span> <span class="sub">(<span data-field="haiku_record">10–20</span>)</span></td><td><span class="badge badge-helps">✓ helps</span></td></tr>
+                <tr data-workflow="reflection" data-verdict="helps"><th scope="row" class="font-mono">reflection</th><td class="num" data-field="savings">+41.8%</td><td class="num"><span data-field="sonnet">60%</span> <span class="sub">(<span data-field="sonnet_record">18–12</span>)</span></td><td class="num"><span data-field="haiku">37%</span> <span class="sub">(<span data-field="haiku_record">11–19</span>)</span></td><td><span class="badge badge-helps">✓ helps (Sonnet)</span></td></tr>
+                <tr data-workflow="debate_resolve" data-verdict="mixed"><th scope="row" class="font-mono">debate_resolve</th><td class="num" data-field="savings">+29.5%</td><td class="num"><span data-field="sonnet">33%</span> <span class="sub">(<span data-field="sonnet_record">10–20</span>)</span></td><td class="num"><span data-field="haiku">50%</span> <span class="sub">(<span data-field="haiku_record">12–15, 3 eq</span>)</span></td><td><span class="badge badge-mixed">~ mixed</span></td></tr>
+                <tr data-workflow="rag_answer" data-verdict="mixed"><th scope="row" class="font-mono">rag_answer</th><td class="num" data-field="savings">+38.6%</td><td class="num"><span data-field="sonnet">27%</span> <span class="sub">(<span data-field="sonnet_record">8–22</span>)</span></td><td class="num"><span data-field="haiku">27%</span> <span class="sub">(<span data-field="haiku_record">8–22</span>)</span></td><td><span class="badge badge-mixed">~ leans worse</span></td></tr>
+                <tr data-workflow="map_reduce_summarize" data-verdict="mixed"><th scope="row" class="font-mono">map_reduce_summarize</th><td class="num" data-field="savings">+21.3%</td><td class="num"><span data-field="sonnet">27%</span> <span class="sub">(<span data-field="sonnet_record">8–22</span>)</span></td><td class="num"><span data-field="haiku">17%</span> <span class="sub">(<span data-field="haiku_record">5–25</span>)</span></td><td><span class="badge badge-mixed">~ leans worse</span></td></tr>
+                <tr data-workflow="code_review_fix" data-verdict="hurts"><th scope="row" class="font-mono">code_review_fix</th><td class="num" data-field="savings">+34.1%</td><td class="num"><span data-field="sonnet">13%</span> <span class="sub">(<span data-field="sonnet_record">4–26</span>)</span></td><td class="num"><span data-field="haiku">7%</span> <span class="sub">(<span data-field="haiku_record">2–28</span>)</span></td><td><span class="badge badge-hurts">✕ hurts</span></td></tr>
+                <tr data-workflow="plan_execute" data-verdict="hurts"><th scope="row" class="font-mono">plan_execute</th><td class="num" data-field="savings">+47.4%</td><td class="num"><span data-field="sonnet">7%</span> <span class="sub">(<span data-field="sonnet_record">1–28, 1 eq</span>)</span></td><td class="num"><span data-field="haiku">3%</span> <span class="sub">(<span data-field="haiku_record">1–29</span>)</span></td><td><span class="badge badge-hurts">✕ hurts</span></td></tr>
+                <tr data-workflow="collaboration" data-verdict="hurts"><th scope="row" class="font-mono">collaboration</th><td class="num" data-field="savings">+34.5%</td><td class="num"><span data-field="sonnet">7%</span> <span class="sub">(<span data-field="sonnet_record">2–28</span>)</span></td><td class="num"><span data-field="haiku">3%</span> <span class="sub">(<span data-field="haiku_record">1–29</span>)</span></td><td><span class="badge badge-hurts">✕ hurts</span></td></tr>
+                <tr data-workflow="router_solver" data-verdict="hurts"><th scope="row" class="font-mono">router_solver</th><td class="num text-danger" data-field="savings">−3.2%</td><td class="num"><span data-field="sonnet">0%</span> <span class="sub">(<span data-field="sonnet_record">0–30</span>)</span></td><td class="num"><span data-field="haiku">3%</span> <span class="sub">(<span data-field="haiku_record">1–29</span>)</span></td><td><span class="badge badge-hurts">✕ hurts, no cost win</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="mt-3 text-xs text-faint">Average no-loss: 32.7% (Sonnet), 23.3% (Haiku).</p>
+          <div class="mt-6 grid gap-4 lg:grid-cols-3">
+            <p class="callout"><strong>Cost is consistent.</strong> Compiling cut input cost in 9 of 10 patterns. The exception, router_solver, had turns too short for the cache-write premium to pay back, so it cost 3.2% more.</p>
+            <p class="callout callout-warning"><strong>Quality depends on structure.</strong> It helped where agents are phases of one train of thought and hurt where separate roles and focused context mattered.</p>
+            <p class="callout"><strong>The judges disagree on degree.</strong> Haiku grading its own model was harsher on the "helps" cases, for example self_correct_extraction at 33% versus 70%. Both agree on every clear "hurts" case. The independent judge is the more reliable signal.</p>
+          </div>
+          <p class="mt-4 font-mono text-xs text-faint">Source: docs/phase1_final_verdict.md · batch 1: 15 examples × 2 trials; batch 2: 30 examples × 1 trial · 0 uncertain verdicts from either judge</p>
+        </section>
+
+        <!-- Method -->
+        <section id="method" aria-labelledby="method-title">
+          <h2 id="method-title" class="text-h2 font-semibold">Method and caveats</h2>
+          <div class="mt-6 grid gap-4 md:grid-cols-2">
+            <div class="card">
+              <h3 class="text-h3 font-semibold">Compile</h3>
+              <ul class="mt-3 grid gap-2 text-sm leading-relaxed text-muted">
+                <li>Workflows are structural reproductions of common patterns, without real tools.</li>
+                <li>Input-cost saving is the clean number. Total-cost savings are smaller and confounded by compiled runs emitting fewer output tokens.</li>
+                <li>The judge prompt put the verdict before any reasoning, which removed truncated "uncertain" verdicts.</li>
+                <li>Samples are small: directions are clear, exact percentages are noisy.</li>
+                <li>The cache discount, and so the saving, varies by model.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3 class="text-h3 font-semibold">Routing</h3>
+              <ul class="mt-3 grid gap-2 text-sm leading-relaxed text-muted">
+                <li>One trial of 119 items: the decision rests on the saving excluding zero and quality matching, not on the exact figure.</li>
+                <li>Scoped to this mixed question set with a "final answer only" prompt. Other workloads will move the absolute numbers.</li>
+                <li>Quality matches the full model because escalation is aggressive, not because the verifier is precise.</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- Not measured -->
+        <section id="not-measured" aria-labelledby="nm-title">
+          <h2 id="nm-title" class="text-h2 font-semibold">Not yet measured</h2>
+          <ul class="check-list plan-list mt-6 max-w-prose">
+            <li>Latency has not been measured yet. The cascade adds a verifier call, and sometimes an escalation, to each request; streamed responses wait for the cascade before the first token.</li>
+            <li>Results on real customer traffic. There are no production users yet; shadow mode exists to measure exactly this.</li>
+            <li>Quality-floor behaviour across multiple gateway replicas.</li>
+          </ul>
+        </section>
+
+        <!-- Null results -->
+        <section id="null-results" aria-labelledby="null-title">
+          <h2 id="null-title" class="text-h2 font-semibold">Null results</h2>
+          <div class="card mt-6">
+            <h3 class="text-h3 font-semibold">Budget-aware orchestration</h3>
+            <p class="mt-2 text-sm leading-relaxed text-muted">We tested whether a planner that spends extra budget (best-of-three sampling, an extra verification pass) beats simpler strategies on 20 GAIA tasks. A plain agent loop told its budget did as well, so the planner was never built. The code is kept, clearly labelled, as a record of what was tried.</p>
+            <p class="mt-3 font-mono text-xs text-faint">Source: docs/budget_phase1.md</p>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- ===================== FOOTER (canonical: copy verbatim to every page) ===================== -->
+  <footer class="site-footer">
+    <div class="container-site">
+      <div class="grid gap-10 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+        <div>
+          <p class="brand">agentfold</p>
+          <p class="mt-3 max-w-xs">The control plane for AI inference optimisation. Open source under Apache-2.0.</p>
+        </div>
+        <div>
+          <p class="footer-heading">Platform</p>
+          <ul class="mt-4 space-y-2.5">
+            <li><a href="platform.html" class="footer-link">Overview</a></li>
+            <li><a href="routing.html" class="footer-link">Intelligent routing</a></li>
+            <li><a href="compile.html" class="footer-link">Workflow optimisation</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="footer-heading">Resources</p>
+          <ul class="mt-4 space-y-2.5">
+            <li><a href="benchmarks.html" class="footer-link">Benchmarks</a></li>
+            <li><a href="docs.html" class="footer-link">Documentation</a></li>
+            <li><a href="#" class="footer-link">GitHub</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="footer-heading">Project</p>
+          <ul class="mt-4 space-y-2.5">
+            <li><a href="get-started.html" class="footer-link">Get started</a></li>
+            <li><a href="get-started.html#audit" class="footer-link">Request an audit</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="mt-12 flex flex-col gap-2 border-t border-line pt-6 text-xs text-faint md:flex-row md:justify-between">
+        <p>Built by Trayush Tiwary and agentfold contributors.</p>
+        <p>No production users yet. All figures are measured on benchmarks.</p>
+      </div>
+    </div>
+  </footer>
+  <!-- ===================== /FOOTER ===================== -->
+</body>
+</html>
