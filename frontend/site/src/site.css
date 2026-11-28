@@ -370,11 +370,17 @@
   }
 
   /* data tables */
+  /* scroll shadows appear only when there is more table to scroll to */
   .table-wrap {
     overflow-x: auto;
     border: 1px solid var(--color-line);
     border-radius: var(--radius-card);
-    background: var(--color-surface);
+    background:
+      linear-gradient(to right, var(--color-surface) 40%, transparent) left / 3rem 100% no-repeat local,
+      linear-gradient(to left, var(--color-surface) 40%, transparent) right / 3rem 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 0.55), transparent) left / 0.875rem 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 0.55), transparent) right / 0.875rem 100% no-repeat scroll,
+      var(--color-surface);
   }
   .table-data { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
   .table-data thead th {
@@ -519,7 +525,7 @@
     text-transform: uppercase;
     color: var(--color-faint);
   }
-  .footer-link { color: var(--color-muted); transition: color 0.15s; }
+  .footer-link { display: inline-flex; align-items: center; min-height: 1.5rem; color: var(--color-muted); transition: color 0.15s; }
   .footer-link:hover { color: var(--color-fg); }
 
   /* segmented toggle (aria-pressed buttons) */
@@ -577,7 +583,7 @@
   .tab[aria-selected="true"] { color: var(--color-fg); border-bottom-color: var(--color-mint); }
 
   /* checklists */
-  .check-list { display: grid; gap: 0.625rem; }
+  .check-list { display: grid; gap: 0.625rem; align-content: start; }
   .check-list > li { position: relative; padding-left: 1.625rem; color: var(--color-muted); font-size: 0.9375rem; line-height: 1.55; }
   .check-list > li::before {
     content: "";
@@ -668,6 +674,11 @@
     background: var(--color-canvas);
   }
   .route-step[data-tone="mint"] .route-step-num { border-color: var(--color-mint); color: var(--color-mint); }
+  .route-step.is-tracing .route-step-num { animation: step-pulse 0.7s var(--ease-out-soft); }
+  @keyframes step-pulse {
+    0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-mint) 55%, transparent); background: var(--color-mint-tint); }
+    100% { box-shadow: 0 0 0 10px transparent; background: var(--color-canvas); }
+  }
   .route-step[data-tone="blue"] .route-step-num { border-color: var(--color-blue); color: var(--color-blue); }
   .route-flow[data-mode="active"] [data-mode-only="shadow"],
   .route-flow[data-mode="shadow"] [data-mode-only="active"] { display: none; }

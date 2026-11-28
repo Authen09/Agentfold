@@ -22,11 +22,13 @@ site deploys as plain files. The script fetches the Tailwind v4 standalone CLI i
 .venv/bin/python -m pytest tests/test_site_figures.py tests/test_site_design_system.py
 
 # Real browsers: Chromium, Firefox and WebKit at phone/tablet/desktop sizes,
-# keyboard behaviour, copy buttons, and an axe-core WCAG 2.2 AA scan.
+# keyboard behaviour, focus rings, tap targets, anchors under the sticky header,
+# no-JavaScript and reduced-motion rendering, and an axe-core WCAG 2.2 AA scan.
 python3 -m venv frontend/.venv
 frontend/.venv/bin/pip install playwright==1.65.2
 PLAYWRIGHT_BROWSERS_PATH=frontend/.browsers frontend/.venv/bin/playwright install chromium firefox webkit
 frontend/.venv/bin/python frontend/tests/browser_check.py --shots
+# add --browsers chromium for a one-minute run, --progress to see each page as it's checked
 ```
 
 Everything the browser check downloads stays in `frontend/` and is gitignored.

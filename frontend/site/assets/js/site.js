@@ -223,9 +223,51 @@
         button.addEventListener("click", function () {
           buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b === button)); });
           target.setAttribute(attr, button.dataset.value);
+          target.dispatchEvent(new CustomEvent("togglechange", { detail: { attr: attr } }));
           if (caption && button.dataset.caption) caption.textContent = button.dataset.caption;
         });
       });
+    });
+  }
+
+  /* ---------- routing flow: trace the path a request takes ---------- */
+  function initFlowTrace() {
+    document.querySelectorAll(".route-flow").forEach(function (flow) {
+      const still = window.matchMedia("(prefers-reduced-motion: reduce)");
+      let timers = [];
+
+      function takenSteps() {
+        const outcome = flow.getAttribute("data-outcome");
+        return Array.from(flow.querySelectorAll(".route-step")).filter(function (step) {
+          if (getComputedStyle(step).display === "none") return false;
+          return !step.dataset.branch || step.dataset.branch === outcome;
+        });
+      }
+
+      function trace() {
+        timers.forEach(window.clearTimeout);
+        timers = [];
+        flow.querySelectorAll(".route-step").forEach(function (step) {
+          step.removeAttribute("data-traced");
+          step.classList.remove("is-tracing");
+        });
+        takenSteps().forEach(function (step, i) {
+          if (still.matches) { step.setAttribute("data-traced", ""); return; }
+          timers.push(window.setTimeout(function () {
+            step.setAttribute("data-traced", "");
+            step.classList.add("is-tracing");
+            timers.push(window.setTimeout(function () { step.classList.remove("is-tracing"); }, 750));
+          }, i * 160));
+        });
+      }
+
+      flow.addEventListener("togglechange", trace);
+      if ("IntersectionObserver" in window) {
+        const seen = new IntersectionObserver(function (entries) {
+          if (entries.some(function (e) { return e.isIntersecting; })) { trace(); seen.disconnect(); }
+        }, { threshold: 0.4 });
+        seen.observe(flow);
+      }
     });
   }
 
@@ -346,6 +388,7 @@
     initCopyButtons();
     initScrollRegions();
     initToggleGroups();
+    initFlowTrace();
     initPillars();
     initTabs();
     initFilters();

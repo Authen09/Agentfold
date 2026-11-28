@@ -32,6 +32,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 FRONTEND = Path(__file__).resolve().parents[1]
@@ -53,6 +54,7 @@ AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
 VIEWPORTS = {
     "phone": {"width": 375, "height": 812},
     "tablet": {"width": 768, "height": 1024},
+    "laptop": {"width": 1024, "height": 768},  # where layouts switch to their desktop grid
     "desktop": {"width": 1280, "height": 900},
 }
 
@@ -104,8 +106,8 @@ class Report:
             self.failures.append(f"{label}: {detail}" if detail != "" else label)
 
 
-def open_page(browser: Browser, url: str, viewport: str, engine: str, base: str):
-    options: dict = {"viewport": VIEWPORTS[viewport]}
+def open_page(browser: Browser, url: str, viewport: str, engine: str, base: str, **extra):
+    options: dict = {"viewport": VIEWPORTS[viewport], **extra}
     if viewport == "phone" and engine != "firefox":  # Firefox has no mobile emulation
         options.update(is_mobile=True, has_touch=True, device_scale_factor=3)
     if engine == "chromium":
@@ -120,7 +122,9 @@ def open_page(browser: Browser, url: str, viewport: str, engine: str, base: str)
     page.on("request", lambda r: problems.append(f"third-party request: {r.url}")
             if not r.url.startswith((base, "data:", "blob:")) else None)
     page.goto(url, wait_until="networkidle")
-    page.evaluate("document.fonts.ready")
+    if extra.get("java_script_enabled", True):
+        # With JS off, Firefox never settles this promise (and evaluate has no timeout).
+        page.evaluate("document.fonts.ready")
     return context, page, problems
 
 
@@ -273,6 +277,115 @@ def check_form(page: Page, report: Report, label: str) -> None:
                  f"{label} valid submit shows the honest preview banner", banner.inner_text())
 
 
+def check_focus_visible(page: Page, report: Report, label: str) -> None:
+    """Tab through the page; every focused element must show an indicator."""
+    page.evaluate("window.scrollTo(0, 0); document.activeElement && document.activeElement.blur()")
+    missing, seen = [], set()
+    # Safari's Tab skips links unless Option is held; keyboard users press Option+Tab.
+    key = "Alt+Tab" if "webkit" in label else "Tab"
+    for _ in range(80):
+        page.keyboard.press(key)
+        info = page.evaluate("""() => {
+          const el = document.activeElement;
+          if (!el || el === document.body) return null;
+          if (!el.dataset.fvSeen) el.dataset.fvSeen = String(document.querySelectorAll('[data-fv-seen]').length);
+          const cs = getComputedStyle(el);
+          const ring = (cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0) || cs.boxShadow !== 'none';
+          const name = el.tagName + ' ' + (el.id || el.getAttribute('href') || el.textContent.trim().slice(0, 30));
+          return { key: el.dataset.fvSeen, name, ring };
+        }""")
+        if not info or info["key"] in seen:
+            if info:
+                break  # wrapped around
+            continue
+        seen.add(info["key"])
+        if not info["ring"]:
+            missing.append(info["name"])
+    report.check(len(seen) > 3 and not missing, f"{label} every focused element shows a focus indicator",
+                 missing[:6] or f"{len(seen)} focusables")
+
+
+TARGET_JS = """() => [...document.querySelectorAll('a, button, input, select, textarea, [role=tab], summary')]
+  .filter(el => {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height || el.closest('[hidden], .sr-only, .skip-link')) return false;
+    // WCAG exception: a link inside a sentence (its parent has other text around it).
+    if (el.tagName === 'A' && getComputedStyle(el).display === 'inline'
+        && el.parentElement.textContent.trim().length > el.textContent.trim().length + 2) return false;
+    return r.width < 24 || r.height < 24;
+  })
+  .slice(0, 6).map(el => el.tagName.toLowerCase() + ' "' + el.textContent.trim().slice(0, 24) + '"')"""
+
+
+def check_targets(page: Page, report: Report, label: str) -> None:
+    small = page.evaluate(TARGET_JS)
+    report.check(not small, f"{label} tap targets are at least 24x24 (WCAG 2.5.8)", small)
+
+
+def check_anchor_offset(page: Page, report: Report, label: str) -> None:
+    ids = page.evaluate("""() => [...document.querySelectorAll('main [id]')]
+        .filter(e => e.getBoundingClientRect().height > 40 && e.closest('main section, main div[id]') === e
+                 && !e.closest('[hidden]') && getComputedStyle(e).display !== 'none')
+        .map(e => e.id).slice(1, 4)""")
+    hidden = []
+    for target in ids:
+        page.evaluate(f"document.documentElement.style.scrollBehavior = 'auto'; location.hash = '{target}'")
+        page.wait_for_timeout(150)
+        top, header = page.evaluate(f"""() => [document.getElementById('{target}').getBoundingClientRect().top,
+                                              document.querySelector('.site-header').getBoundingClientRect().bottom]""")
+        if top < header - 1:
+            hidden.append(f"#{target}: top {round(top)} under header {round(header)}")
+    report.check(not hidden, f"{label} anchor jumps land below the sticky header", hidden or ids)
+
+
+def check_flow_trace(page: Page, report: Report, label: str) -> None:
+    flow = page.locator("#route-flow")
+    if not flow.count():
+        return
+    page.locator('[data-toggle-attr="data-outcome"] [data-value="escalate"]').click()
+    page.wait_for_timeout(1500)
+    traced = flow.evaluate("f => [...f.querySelectorAll('.route-step[data-traced]')].map(s => s.textContent.trim().slice(0, 12))")
+    expected = flow.evaluate("""f => [...f.querySelectorAll('.route-step')].filter(s =>
+        getComputedStyle(s).display !== 'none' && s.dataset.branch !== 'accept').map(s => s.textContent.trim().slice(0, 12))""")
+    report.check(traced == expected and len(expected) >= 4, f"{label} flow animation traces exactly the taken path",
+                 {"traced": traced, "expected": expected})
+    page.locator('[data-toggle-attr="data-outcome"] [data-value="accept"]').click()
+
+
+NO_JS_HIDDEN = """() => [...document.querySelectorAll('main *')].filter(el => {
+    if (el.closest('[hidden], [data-toggle-group], .sr-only, [aria-hidden=true]')) return false;
+    if (!el.childNodes.length || ![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) return false;
+    const cs = getComputedStyle(el);
+    return cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0;
+  }).slice(0, 5).map(el => el.tagName.toLowerCase() + ': ' + el.textContent.trim().slice(0, 30))"""
+
+
+def check_without_js(browser: Browser, report: Report, url: str, engine: str, base: str, name: str) -> None:
+    for viewport in ("phone", "desktop"):
+        label = f"[{engine} {viewport} {name} no-JS]"
+        context, page, _ = open_page(browser, url, viewport, engine, base, java_script_enabled=False)
+        hidden = page.evaluate(NO_JS_HIDDEN)
+        report.check(not hidden, f"{label} all main content visible without JavaScript", hidden)
+        result = page.evaluate(OVERFLOW_JS)
+        report.check(not result["bad"], f"{label} no horizontal overflow without JavaScript", result)
+        context.close()
+
+
+def check_reduced_motion(browser: Browser, report: Report, url: str, engine: str, base: str, name: str) -> None:
+    label = f"[{engine} desktop {name} reduced-motion]"
+    context, page, _ = open_page(browser, url, "desktop", engine, base, reduced_motion="reduce")
+    page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+    page.wait_for_timeout(300)
+    running = page.evaluate("""() => document.getAnimations()
+        .filter(a => a.playState === 'running' && (a.effect.getComputedTiming().duration || 0) > 1)
+        .slice(0, 5).map(a => (a.animationName || a.transitionProperty || 'animation') + ' on ' + a.effect.target.className)""")
+    report.check(not running, f"{label} no animations run", running)
+    faded = page.evaluate("""() => [...document.querySelectorAll('[data-reveal]')]
+        .filter(e => parseFloat(getComputedStyle(e).opacity) < 1).length""")
+    report.check(faded == 0, f"{label} reveal content is visible", faded)
+    context.close()
+
+
 def check_scroll_regions(page: Page, report: Report, label: str) -> None:
     unreachable = page.evaluate("""() => [...document.querySelectorAll('pre, [role=region]')]
         .filter(e => e.scrollWidth > e.clientWidth && e.tabIndex < 0)
@@ -316,6 +429,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--browsers", nargs="+", default=["chromium", "firefox", "webkit"])
     parser.add_argument("--shots", action="store_true", help="save full-page screenshots to frontend/.cache/shots")
+    parser.add_argument("--progress", action="store_true", help="print each page and size as it is checked")
     args = parser.parse_args()
 
     axe = axe_source()
@@ -333,20 +447,28 @@ def main() -> int:
                     url = f"{base}/{name}"
                     for viewport in VIEWPORTS:
                         label = f"[{engine} {viewport} {name}]"
+                        if args.progress:
+                            print(f"{time.strftime('%H:%M:%S')} {label}", flush=True)
                         context, page, problems = open_page(browser, url, viewport, engine, base)
                         steps = [lambda: check_layout(page, report, label, problems),
                                  lambda: check_scroll_regions(page, report, label)]
                         if viewport == "desktop":
-                            steps += [lambda: check_axe(page, report, label, axe),
+                            steps += [lambda: check_anchor_offset(page, report, label),  # before anything scrolls or navigates
+                                      lambda: check_axe(page, report, label, axe),
                                       lambda: check_toggles(page, report, label),
                                       lambda: check_pillars(page, report, label),
                                       lambda: check_tabs(page, report, label),
                                       lambda: check_filter(page, report, label),
                                       lambda: check_form(page, report, label),
-                                      lambda: check_copy(page, report, label),
+                                      lambda: check_copy(page, report, label)]
+                        if viewport == "desktop":
+                            steps += [lambda: check_focus_visible(page, report, label),
+                                      lambda: check_flow_trace(page, report, label),
+                                      # navigates away and back, so it runs last
                                       lambda: check_dropdowns(page, report, label)]
                         if viewport == "phone":
-                            steps.append(lambda: check_mobile_menu(page, report, label))
+                            steps += [lambda: check_mobile_menu(page, report, label),
+                                      lambda: check_targets(page, report, label)]
                         for step in steps:
                             try:
                                 step()
@@ -356,6 +478,11 @@ def main() -> int:
                         if args.shots:
                             page.screenshot(path=str(shots / f"{name}-{engine}-{viewport}.png"), full_page=True)
                         context.close()
+                    for extra in (check_without_js, check_reduced_motion):
+                        try:
+                            extra(browser, report, url, engine, base, name)
+                        except Exception as exc:
+                            report.check(False, f"[{engine} {name}] {extra.__name__} crashed", str(exc).splitlines()[0])
                 browser.close()
     finally:
         server.shutdown()
