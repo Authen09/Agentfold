@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Design system — agentfold</title>
+  <meta name="theme-color" content="#090B0F">
+  <link rel="preload" href="assets/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+  <script>document.documentElement.classList.add("js")</script>
+  <script src="assets/js/site.js" defer></script>
+</head>
+<body>
+  <a href="#main" class="skip-link">Skip to content</a>
+
+  <!-- ===================== HEADER (canonical: copy verbatim to every page) ===================== -->
+  <header class="site-header">
+    <div class="container-site flex h-16 items-center justify-between gap-6">
+      <a href="index.html" class="brand" aria-label="agentfold home">
+        <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H14l6 6v8.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M14 4v4.5a1.5 1.5 0 0 0 1.5 1.5H20" stroke="#5CE0B0" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M8 13h6M8 16.5h4" stroke="#5CE0B0" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <span>agentfold</span>
+      </a>
+
+      <nav class="hidden md:block" aria-label="Primary">
+        <ul class="flex items-center gap-1">
+          <li class="dropdown">
+            <button type="button" class="nav-link" data-dropdown-toggle aria-expanded="false" aria-controls="dd-platform">
+              Platform
+              <svg class="chevron h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="dd-platform" class="dropdown-panel" hidden>
+              <a href="platform.html" class="dropdown-item">
+                <span class="dropdown-item-title">Platform overview</span>
+                <span class="dropdown-item-desc">Five pillars, and what ships today versus what's planned.</span>
+              </a>
+              <a href="routing.html" class="dropdown-item">
+                <span class="dropdown-item-title">Intelligent routing <span class="badge badge-live">Live</span></span>
+                <span class="dropdown-item-desc">Cheap model first, verify, escalate only when unsure.</span>
+              </a>
+              <a href="compile.html" class="dropdown-item">
+                <span class="dropdown-item-title">Workflow optimisation <span class="badge badge-live">Live</span></span>
+                <span class="dropdown-item-desc">Selectively compile LangGraph workflows into one cached conversation.</span>
+              </a>
+              <a href="platform.html#observability" class="dropdown-item">
+                <span class="dropdown-item-title">Observability <span class="badge badge-partial">Partial</span></span>
+                <span class="dropdown-item-desc">Event logs and a savings dashboard today; unified traces planned.</span>
+              </a>
+              <a href="platform.html#evaluation" class="dropdown-item">
+                <span class="dropdown-item-title">Evaluation <span class="badge badge-partial">Partial</span></span>
+                <span class="dropdown-item-desc">Quality gates and agreement sampling today; history planned.</span>
+              </a>
+              <a href="platform.html#governance" class="dropdown-item">
+                <span class="dropdown-item-title">Governance <span class="badge badge-partial">Partial</span></span>
+                <span class="dropdown-item-desc">Per-key budgets and rate limits today; org policies planned.</span>
+              </a>
+            </div>
+          </li>
+          <li><a href="benchmarks.html" class="nav-link">Benchmarks</a></li>
+          <li class="dropdown">
+            <button type="button" class="nav-link" data-dropdown-toggle aria-expanded="false" aria-controls="dd-developers">
+              Developers
+              <svg class="chevron h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="dd-developers" class="dropdown-panel" hidden>
+              <a href="docs.html#quickstart" class="dropdown-item">
+                <span class="dropdown-item-title">Quickstart</span>
+                <span class="dropdown-item-desc">Point an OpenAI-compatible client at the gateway.</span>
+              </a>
+              <a href="docs.html#deploy" class="dropdown-item">
+                <span class="dropdown-item-title">Deploy the gateway</span>
+                <span class="dropdown-item-desc">Docker, config file, keys, TLS.</span>
+              </a>
+              <a href="docs.html#cli" class="dropdown-item">
+                <span class="dropdown-item-title">CLI reference</span>
+                <span class="dropdown-item-desc"><code class="font-mono">analyze</code>, <code class="font-mono">bench</code>, <code class="font-mono">route</code>.</span>
+              </a>
+              <a href="#" class="dropdown-item">
+                <span class="dropdown-item-title">GitHub</span>
+                <span class="dropdown-item-desc">Source, issues and docs. Apache-2.0.</span>
+              </a>
+            </div>
+          </li>
+        </ul>
+      </nav>
+
+      <div class="flex items-center gap-2">
+        <a href="get-started.html" class="btn btn-primary btn-sm hidden md:inline-flex">Get started</a>
+        <button type="button" class="menu-toggle md:hidden" data-menu-toggle aria-controls="mobile-nav" aria-expanded="false" aria-label="Open menu">
+          <svg data-icon="open" class="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+          <svg data-icon="close" class="hidden h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <nav id="mobile-nav" class="mobile-nav md:hidden" aria-label="Mobile" hidden>
+      <div class="container-site pb-6">
+        <p class="mobile-nav-heading">Platform</p>
+        <a href="platform.html" class="mobile-nav-link">Platform overview</a>
+        <a href="routing.html" class="mobile-nav-link">Intelligent routing <span class="badge badge-live">Live</span></a>
+        <a href="compile.html" class="mobile-nav-link">Workflow optimisation <span class="badge badge-live">Live</span></a>
+        <a href="platform.html#observability" class="mobile-nav-link">Observability <span class="badge badge-partial">Partial</span></a>
+        <a href="platform.html#evaluation" class="mobile-nav-link">Evaluation <span class="badge badge-partial">Partial</span></a>
+        <a href="platform.html#governance" class="mobile-nav-link">Governance <span class="badge badge-partial">Partial</span></a>
+        <p class="mobile-nav-heading">Resources</p>
+        <a href="benchmarks.html" class="mobile-nav-link">Benchmarks</a>
+        <p class="mobile-nav-heading">Developers</p>
+        <a href="docs.html#quickstart" class="mobile-nav-link">Quickstart</a>
+        <a href="docs.html#deploy" class="mobile-nav-link">Deploy the gateway</a>
+        <a href="docs.html#cli" class="mobile-nav-link">CLI reference</a>
+        <a href="#" class="mobile-nav-link">GitHub</a>
+        <a href="get-started.html" class="btn btn-primary mt-5 w-full">Get started</a>
+      </div>
+    </nav>
+  </header>
+  <!-- ===================== /HEADER ===================== -->
+
+  <main id="main">
+    <section class="section border-b border-line pb-12">
+      <div class="container-site">
+        <p class="eyebrow">Internal · not linked from the site</p>
+        <h1 class="mt-4 text-h1 font-semibold">Design system</h1>
+        <p class="lead mt-4 max-w-prose">
+          Tokens and components for the agentfold website. Every page is built from these classes; edit <code class="font-mono text-fg">src/site.css</code> and run <code class="font-mono text-fg">frontend/build.sh</code>.
+        </p>
+        <nav class="mt-8 flex flex-wrap gap-2" aria-label="Sections">
+          <a class="btn btn-secondary btn-sm" href="#colour">Colour</a>
+          <a class="btn btn-secondary btn-sm" href="#type">Type</a>
+          <a class="btn btn-secondary btn-sm" href="#layout">Layout</a>
+          <a class="btn btn-secondary btn-sm" href="#buttons">Buttons</a>
+          <a class="btn btn-secondary btn-sm" href="#badges">Badges</a>
+          <a class="btn btn-secondary btn-sm" href="#cards">Cards and metrics</a>
+          <a class="btn btn-secondary btn-sm" href="#tables">Tables</a>
+          <a class="btn btn-secondary btn-sm" href="#code">Code</a>
+          <a class="btn btn-secondary btn-sm" href="#callouts">Callouts</a>
+          <a class="btn btn-secondary btn-sm" href="#forms">Forms</a>
+        </nav>
+      </div>
+    </section>
+
+    <!-- Colour -->
+    <section id="colour" class="section border-b border-line">
+      <div class="container-site">
+        <p class="eyebrow">01 · Colour</p>
+        <h2 class="mt-3 text-h2 font-semibold">Colour tokens</h2>
+        <p class="mt-3 max-w-prose text-muted">
+          The brief's palette plus four states the benchmark results need. Ratios are computed live against the canvas, surface and raised backgrounds; text needs 4.5:1, control borders and focus rings 3:1.
+        </p>
+        <div class="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4" data-swatches>
+          <div class="card p-0 overflow-hidden"><div class="h-20 bg-canvas border-b border-line" data-swatch="canvas"></div><div class="p-4"><p class="font-medium">canvas</p><p class="font-mono text-sm text-muted">#090B0F · page</p></div></div>
+          <div class="card p-0 overflow-hidden"><div class="h-20 bg-surface border-b border-line" data-swatch="surface"></div><div class="p-4"><p class="font-medium">surface</p><p class="font-mono text-sm text-muted">#11161D · cards</p></div></div>
+          <div class="card p-0 overflow-hidden"><div class="h-20 bg-raised border-b border-line" data-swatch="raised"></div><div class="p-4"><p class="font-medium">raised</p><p class="font-mono text-sm text-muted">#19212B · elevated</p></div></div>
+          <div class="card p-0 overflow-hidden"><div class="h-20 bg-line border-b border-line"></div><div class="p-4"><p class="font-medium">line</p><p class="font-mono text-sm text-muted">#28313C · dividers only</p></div></div>
+        </div>
+        <div class="mt-6 table-wrap" tabindex="0" role="region" aria-label="Contrast ratios">
+          <table class="table-data" id="contrast-table">
+            <thead><tr><th scope="col">Token</th><th scope="col">Use</th><th scope="col" class="num">On canvas</th><th scope="col" class="num">On surface</th><th scope="col" class="num">On raised</th><th scope="col" class="num">Needs</th></tr></thead>
+            <tbody>
+              <tr data-token="fg"><th scope="row"><span class="text-fg">● fg</span> <span class="sub">#F2F5F8</span></th><td>Primary text</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="muted"><th scope="row"><span class="text-muted">● muted</span> <span class="sub">#9BA7B5</span></th><td>Body copy, labels</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="faint"><th scope="row"><span class="text-faint">● faint</span> <span class="sub">#7D8896</span></th><td>Table headers, captions</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="mint"><th scope="row"><span class="text-mint">● mint</span> <span class="sub">#5CE0B0</span></th><td>Primary accent, positive</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="blue"><th scope="row"><span class="text-blue">● blue</span> <span class="sub">#7CA8FF</span></th><td>Links, technical info, focus</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="warning"><th scope="row"><span class="text-warning">● warning</span> <span class="sub">#FBBF24</span></th><td>Mixed results</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="danger"><th scope="row"><span class="text-danger">● danger</span> <span class="sub">#F87171</span></th><td>Negative results, errors</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="line-strong"><th scope="row"><span class="text-line-strong">● line-strong</span> <span class="sub">#6A7684</span></th><td>Form-control borders</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">3</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Type -->
+    <section id="type" class="section border-b border-line">
+      <div class="container-site">
+        <p class="eyebrow">02 · Typography</p>
+        <h2 class="mt-3 text-h2 font-semibold">Geist and Geist Mono</h2>
+        <p class="mt-3 max-w-prose text-muted">Self-hosted variable fonts (OFL). Headings scale fluidly between 375px and 1280px. Mono is for code, labels and every number.</p>
+        <div class="mt-10 grid gap-8">
+          <div class="grid gap-2 md:grid-cols-[10rem_1fr] md:items-baseline"><p class="font-mono text-xs text-faint">text-display</p><p class="text-display font-semibold">Measure every trade-off.</p></div>
+          <div class="grid gap-2 md:grid-cols-[10rem_1fr] md:items-baseline"><p class="font-mono text-xs text-faint">text-h1</p><p class="text-h1 font-semibold">One optimisation layer.</p></div>
+          <div class="grid gap-2 md:grid-cols-[10rem_1fr] md:items-baseline"><p class="font-mono text-xs text-faint">text-h2</p><p class="text-h2 font-semibold">We publish the trade-offs.</p></div>
+          <div class="grid gap-2 md:grid-cols-[10rem_1fr] md:items-baseline"><p class="font-mono text-xs text-faint">text-h3</p><p class="text-h3 font-semibold">Shadow mode first</p></div>
+          <div class="grid gap-2 md:grid-cols-[10rem_1fr] md:items-baseline"><p class="font-mono text-xs text-faint">lead</p><p class="lead max-w-prose">The gateway returns the full model's answer while it measures what routing would have saved.</p></div>
+          <div class="grid gap-2 md:grid-cols-[10rem_1fr] md:items-baseline"><p class="font-mono text-xs text-faint">body</p><p class="max-w-prose text-muted">Compilation is faithful only when tools are deterministic, routing depends only on visible history, and every agent uses the same base model.</p></div>
+          <div class="grid gap-2 md:grid-cols-[10rem_1fr] md:items-baseline"><p class="font-mono text-xs text-faint">eyebrow</p><p class="eyebrow">Intelligent routing</p></div>
+          <div class="grid gap-2 md:grid-cols-[10rem_1fr] md:items-baseline"><p class="font-mono text-xs text-faint">mono</p><p class="font-mono text-sm text-fg">agentfold analyze examples.graphs.plan_execute:graph</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Layout -->
+    <section id="layout" class="section border-b border-line">
+      <div class="container-site">
+        <p class="eyebrow">03 · Layout</p>
+        <h2 class="mt-3 text-h2 font-semibold">Spacing, radii, breakpoints</h2>
+        <div class="mt-10 grid gap-4 md:grid-cols-3">
+          <div class="card">
+            <h3 class="text-h3 font-semibold">Containers</h3>
+            <ul class="mt-3 space-y-1.5 text-sm text-muted">
+              <li><code class="font-mono text-fg">container-site</code> 1240px, 20px → 32px gutters</li>
+              <li><code class="font-mono text-fg">max-w-prose</code> 42rem for body copy</li>
+              <li><code class="font-mono text-fg">section</code> 72px → 128px vertical rhythm</li>
+              <li>Spacing: Tailwind's 4px scale</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3 class="text-h3 font-semibold">Radii</h3>
+            <div class="mt-4 flex items-end gap-4">
+              <div class="text-center"><div class="h-12 w-12 rounded-control border border-line-strong bg-raised"></div><p class="mt-2 font-mono text-xs text-muted">8 control</p></div>
+              <div class="text-center"><div class="h-12 w-12 rounded-card border border-line-strong bg-raised"></div><p class="mt-2 font-mono text-xs text-muted">12 card</p></div>
+              <div class="text-center"><div class="h-12 w-12 rounded-panel border border-line-strong bg-raised"></div><p class="mt-2 font-mono text-xs text-muted">16 panel</p></div>
+            </div>
+          </div>
+          <div class="card">
+            <h3 class="text-h3 font-semibold">Breakpoints</h3>
+            <ul class="mt-3 space-y-1.5 font-mono text-sm text-muted">
+              <li><span class="text-fg">base</span> 1 column, from 375px</li>
+              <li><span class="text-fg">sm</span> 640px</li>
+              <li><span class="text-fg">md</span> 768px · 2 columns, desktop nav</li>
+              <li><span class="text-fg">lg</span> 1024px · 3 columns</li>
+              <li><span class="text-fg">xl</span> 1280px</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Buttons -->
+    <section id="buttons" class="section border-b border-line">
+      <div class="container-site">
+        <p class="eyebrow">04 · Buttons and links</p>
+        <h2 class="mt-3 text-h2 font-semibold">Buttons</h2>
+        <p class="mt-3 max-w-prose text-muted">One primary action per view. All buttons are at least 44px tall except <code class="font-mono text-fg">btn-sm</code> (36px, header only).</p>
+        <div class="mt-8 flex flex-wrap items-center gap-3">
+          <a href="#buttons" class="btn btn-primary">Explore the platform</a>
+          <a href="#buttons" class="btn btn-secondary">Read the documentation</a>
+          <a href="#buttons" class="btn btn-ghost">View benchmarks →</a>
+          <button type="button" class="btn btn-primary btn-sm">Get started</button>
+          <button type="button" class="btn btn-secondary" disabled>Disabled</button>
+        </div>
+        <p class="mt-6 text-muted">Inline <a href="#buttons" class="link">links use blue with an underline</a>, so they never rely on colour alone.</p>
+      </div>
+    </section>
+
+    <!-- Badges -->
+    <section id="badges" class="section border-b border-line">
+      <div class="container-site">
+        <p class="eyebrow">05 · Badges</p>
+        <h2 class="mt-3 text-h2 font-semibold">Status and verdict badges</h2>
+        <p class="mt-3 max-w-prose text-muted">Every capability carries a status. Planned work uses a dashed outline so it never reads as shipped.</p>
+        <div class="mt-8 grid gap-6 md:grid-cols-2">
+          <div class="card">
+            <h3 class="text-sm font-medium text-muted">Product status</h3>
+            <div class="mt-4 flex flex-wrap gap-2">
+              <span class="badge badge-live">Live</span>
+              <span class="badge badge-partial">Partial</span>
+              <span class="badge badge-roadmap">Roadmap</span>
+            </div>
+          </div>
+          <div class="card">
+            <h3 class="text-sm font-medium text-muted">Benchmark verdict</h3>
+            <div class="mt-4 flex flex-wrap gap-2">
+              <span class="badge badge-helps">✓ Compile helps</span>
+              <span class="badge badge-mixed">~ Mixed</span>
+              <span class="badge badge-hurts">✕ Compile hurts</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cards and metrics -->
+    <section id="cards" class="section border-b border-line">
+      <div class="container-site">
+        <p class="eyebrow">06 · Cards and metrics</p>
+        <h2 class="mt-3 text-h2 font-semibold">A figure never travels alone</h2>
+        <p class="mt-3 max-w-prose text-muted">Every <code class="font-mono text-fg">metric</code> sits next to a <code class="font-mono text-fg">metric-context</code>: what was measured, on what, and where the limits are.</p>
+        <div class="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <article class="card">
+            <span class="badge badge-live">Routing</span>
+            <p class="metric mt-5">26.9%</p>
+            <p class="metric-label">lower cost than always using the full model, at the same measured quality</p>
+            <p class="metric-context">119-item mixed reasoning set, Haiku 5.5 → Sonnet 5.5, one trial. 95% CI on the saving: 15.0–40.8%. The verifier over-escalates.</p>
+          </article>
+          <article class="card">
+            <span class="badge badge-live">Compile</span>
+            <p class="metric mt-5">9 of 10</p>
+            <p class="metric-label">workflow patterns cost less to run compiled</p>
+            <p class="metric-context">Input-cost saving on Haiku 5.5, 30 examples each. Quality held in only 3 of 10 under the independent judge.</p>
+          </article>
+          <article class="card-raised card-interactive">
+            <h3 class="text-h3 font-semibold">Raised card</h3>
+            <p class="mt-2 text-sm text-muted">For panels that sit above a surface, such as diagram nodes and dashboard previews. Hover strengthens the border.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tables -->
+    <section id="tables" class="section border-b border-line">
+      <div class="container-site">
+        <p class="eyebrow">07 · Tables</p>
+        <h2 class="mt-3 text-h2 font-semibold">Data tables</h2>
+        <p class="mt-3 max-w-prose text-muted">Numbers right-aligned in mono; the wrapper scrolls horizontally on small screens and is keyboard-focusable.</p>
+        <div class="mt-8 table-wrap" tabindex="0" role="region" aria-label="Example: compile results">
+          <table class="table-data min-w-[36rem]">
+            <thead><tr><th scope="col">Workflow</th><th scope="col" class="num">Input-cost saving</th><th scope="col" class="num">No-loss (Sonnet)</th><th scope="col">Verdict</th></tr></thead>
+            <tbody>
+              <tr><th scope="row" class="font-mono">research_report</th><td class="num">+45.1%</td><td class="num">83% <span class="sub">(25–5)</span></td><td><span class="badge badge-helps">✓ helps</span></td></tr>
+              <tr><th scope="row" class="font-mono">rag_answer</th><td class="num">+38.6%</td><td class="num">27% <span class="sub">(8–22)</span></td><td><span class="badge badge-mixed">~ leans worse</span></td></tr>
+              <tr><th scope="row" class="font-mono">router_solver</th><td class="num text-danger">−3.2%</td><td class="num">0% <span class="sub">(0–30)</span></td><td><span class="badge badge-hurts">✕ hurts</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Code -->
+    <section id="code" class="section border-b border-line">
+      <div class="container-site">
+        <p class="eyebrow">08 · Code</p>
+        <h2 class="mt-3 text-h2 font-semibold">Code blocks</h2>
+        <p class="mt-3 max-w-prose text-muted">Real commands from the README and deploy guide only. The copy button announces success to screen readers.</p>
+        <div class="mt-8 grid gap-4 lg:grid-cols-2">
+          <div class="code-block">
+            <div class="code-block-header"><span>python</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+            <pre><code><span class="tok-k">from</span> openai <span class="tok-k">import</span> OpenAI
+
+client = OpenAI(base_url=<span class="tok-s">"http://your-gateway:8000/v1"</span>, api_key=<span class="tok-s">"&lt;a gateway key&gt;"</span>)
+client.chat.completions.create(model=<span class="tok-s">"agentfold-auto"</span>, messages=[...])</code></pre>
+          </div>
+          <div class="code-block">
+            <div class="code-block-header"><span>shell</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+            <pre><code><span class="tok-c"># from a clone of the repository (not yet on PyPI)</span>
+pip install <span class="tok-s">".[gateway,anthropic,openai]"</span>
+AGENTFOLD_MAX_USD=100 GATEWAY_BUDGET_DB=budget.db \
+  python -m agentfold.gateway mygateway.json --host 0.0.0.0 --port 8000</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Callouts -->
+    <section id="callouts" class="section border-b border-line">
+      <div class="container-site">
+        <p class="eyebrow">09 · Callouts</p>
+        <h2 class="mt-3 text-h2 font-semibold">Context, limits, failures</h2>
+        <div class="mt-8 grid gap-4 lg:grid-cols-3">
+          <p class="callout"><strong>Method.</strong> Quality judged on identical captured outputs, order-randomised, by an independent Sonnet 5.5 judge.</p>
+          <p class="callout callout-warning"><strong>Limit.</strong> No production users yet. Every figure is measured on benchmarks, not on customer traffic.</p>
+          <p class="callout callout-danger"><strong>Failure.</strong> Recalibrating the verifier with a 0–100 confidence score cost more and did not improve quality.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Forms -->
+    <section id="forms" class="section">
+      <div class="container-site">
+        <p class="eyebrow">10 · Forms</p>
+        <h2 class="mt-3 text-h2 font-semibold">Form fields</h2>
+        <form class="card mt-8 grid max-w-2xl gap-5 sm:grid-cols-2" novalidate onsubmit="return false">
+          <div>
+            <label for="sg-name" class="field-label">Name</label>
+            <input id="sg-name" class="field" type="text" autocomplete="off" placeholder="Ada Lovelace">
+          </div>
+          <div>
+            <label for="sg-email" class="field-label">Email</label>
+            <input id="sg-email" class="field" type="email" value="ada@" aria-invalid="true" aria-describedby="sg-email-error">
+            <p id="sg-email-error" class="field-error">That doesn't look like a valid email.</p>
+          </div>
+          <div class="sm:col-span-2">
+            <label for="sg-type" class="field-label">Workflow type</label>
+            <div class="select-wrap">
+              <select id="sg-type" class="field">
+                <option>Choose the closest match…</option>
+                <option>RAG / retrieval Q&amp;A</option>
+                <option>Code review and fix</option>
+              </select>
+            </div>
+          </div>
+          <div class="sm:col-span-2">
+            <label for="sg-msg" class="field-label">Message</label>
+            <textarea id="sg-msg" class="field" rows="3" aria-describedby="sg-msg-hint"></textarea>
+            <p id="sg-msg-hint" class="field-hint">Don't include API keys or customer data.</p>
+          </div>
+          <div class="sm:col-span-2"><button type="submit" class="btn btn-primary">Submit</button></div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================== FOOTER (canonical: copy verbatim to every page) ===================== -->
+  <footer class="site-footer">
+    <div class="container-site">
+      <div class="grid gap-10 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+        <div>
+          <p class="brand">agentfold</p>
+          <p class="mt-3 max-w-xs">The control plane for AI inference optimisation. Open source under Apache-2.0.</p>
+        </div>
+        <div>
+          <p class="footer-heading">Platform</p>
+          <ul class="mt-4 space-y-2.5">
+            <li><a href="platform.html" class="footer-link">Overview</a></li>
+            <li><a href="routing.html" class="footer-link">Intelligent routing</a></li>
+            <li><a href="compile.html" class="footer-link">Workflow optimisation</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="footer-heading">Resources</p>
+          <ul class="mt-4 space-y-2.5">
+            <li><a href="benchmarks.html" class="footer-link">Benchmarks</a></li>
+            <li><a href="docs.html" class="footer-link">Documentation</a></li>
+            <li><a href="#" class="footer-link">GitHub</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="footer-heading">Project</p>
+          <ul class="mt-4 space-y-2.5">
+            <li><a href="get-started.html" class="footer-link">Get started</a></li>
+            <li><a href="get-started.html#audit" class="footer-link">Request an audit</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="mt-12 flex flex-col gap-2 border-t border-line pt-6 text-xs text-faint md:flex-row md:justify-between">
+        <p>Built by Trayush Tiwary and agentfold contributors.</p>
+        <p>No production users yet. All figures are measured on benchmarks.</p>
+      </div>
+    </div>
+  </footer>
+  <!-- ===================== /FOOTER ===================== -->
+
+  <script>
+    /* Style guide only: compute live contrast ratios from the rendered token colours. */
+    document.addEventListener("DOMContentLoaded", function () {
+      function rgb(el, prop) { return getComputedStyle(el)[prop].match(/\d+(\.\d+)?/g).slice(0, 3).map(Number); }
+      function lum(c) { return c.map(function (v) { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce(function (s, v, i) { return s + v * [0.2126, 0.7152, 0.0722][i]; }, 0); }
+      function ratio(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+      var bgs = ["canvas", "surface", "raised"].map(function (n) { return rgb(document.querySelector('[data-swatch="' + n + '"]'), "backgroundColor"); });
+      document.querySelectorAll("#contrast-table tbody tr").forEach(function (row) {
+        var fg = rgb(row.querySelector("th span"), "color");
+        var need = parseFloat(row.lastElementChild.textContent);
+        row.querySelectorAll("td.num").forEach(function (cell, i) {
+          if (i > 2) return;
+          var r = ratio(fg, bgs[i]);
+          cell.textContent = r.toFixed(2) + (r >= need ? " ✓" : " ✕");
+          cell.classList.add(r >= need ? "text-mint" : "text-danger");
+        });
+      });
+    });
+  </script>
+</body>
+</html>
