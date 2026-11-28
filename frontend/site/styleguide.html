@@ -6,10 +6,17 @@
   <meta name="robots" content="noindex">
   <title>Design system — agentfold</title>
   <meta name="theme-color" content="#090B0F">
-  <link rel="preload" href="assets/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    document.documentElement.classList.add("js");
+    if (location.protocol !== "file:") {
+      var preload = document.createElement("link");
+      preload.rel = "preload"; preload.as = "font"; preload.type = "font/woff2";
+      preload.crossOrigin = "anonymous"; preload.href = "assets/fonts/Geist-Variable.woff2";
+      document.head.appendChild(preload);
+    }
+  </script>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/css/site.css">
-  <script>document.documentElement.classList.add("js")</script>
   <script src="assets/js/site.js" defer></script>
 </head>
 <body>
@@ -161,14 +168,14 @@
           <table class="table-data" id="contrast-table">
             <thead><tr><th scope="col">Token</th><th scope="col">Use</th><th scope="col" class="num">On canvas</th><th scope="col" class="num">On surface</th><th scope="col" class="num">On raised</th><th scope="col" class="num">Needs</th></tr></thead>
             <tbody>
-              <tr data-token="fg"><th scope="row"><span class="text-fg">● fg</span> <span class="sub">#F2F5F8</span></th><td>Primary text</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
-              <tr data-token="muted"><th scope="row"><span class="text-muted">● muted</span> <span class="sub">#9BA7B5</span></th><td>Body copy, labels</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
-              <tr data-token="faint"><th scope="row"><span class="text-faint">● faint</span> <span class="sub">#7D8896</span></th><td>Table headers, captions</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
-              <tr data-token="mint"><th scope="row"><span class="text-mint">● mint</span> <span class="sub">#5CE0B0</span></th><td>Primary accent, positive</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
-              <tr data-token="blue"><th scope="row"><span class="text-blue">● blue</span> <span class="sub">#7CA8FF</span></th><td>Links, technical info, focus</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
-              <tr data-token="warning"><th scope="row"><span class="text-warning">● warning</span> <span class="sub">#FBBF24</span></th><td>Mixed results</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
-              <tr data-token="danger"><th scope="row"><span class="text-danger">● danger</span> <span class="sub">#F87171</span></th><td>Negative results, errors</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
-              <tr data-token="line-strong"><th scope="row"><span class="text-line-strong">● line-strong</span> <span class="sub">#6A7684</span></th><td>Form-control borders</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">3</td></tr>
+              <tr data-token="fg"><th scope="row"><span data-sample class="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-fg"></span>fg <span class="sub">#F2F5F8</span></th><td>Primary text</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="muted"><th scope="row"><span data-sample class="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-muted"></span>muted <span class="sub">#9BA7B5</span></th><td>Body copy, labels</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="faint"><th scope="row"><span data-sample class="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-faint"></span>faint <span class="sub">#7D8896</span></th><td>Table headers, captions</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="mint"><th scope="row"><span data-sample class="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-mint"></span>mint <span class="sub">#5CE0B0</span></th><td>Primary accent, positive</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="blue"><th scope="row"><span data-sample class="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-blue"></span>blue <span class="sub">#7CA8FF</span></th><td>Links, technical info, focus</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="warning"><th scope="row"><span data-sample class="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-warning"></span>warning <span class="sub">#FBBF24</span></th><td>Mixed results</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="danger"><th scope="row"><span data-sample class="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-danger"></span>danger <span class="sub">#F87171</span></th><td>Negative results, errors</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">4.5</td></tr>
+              <tr data-token="line-strong"><th scope="row"><span data-sample class="mr-2 inline-block h-2.5 w-2.5 rounded-full bg-line-strong"></span>line-strong <span class="sub">#6A7684</span></th><td>Form-control borders</td><td class="num"></td><td class="num"></td><td class="num"></td><td class="num">3</td></tr>
             </tbody>
           </table>
         </div>
@@ -443,7 +450,7 @@ AGENTFOLD_MAX_USD=100 GATEWAY_BUDGET_DB=budget.db \
       function ratio(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
       var bgs = ["canvas", "surface", "raised"].map(function (n) { return rgb(document.querySelector('[data-swatch="' + n + '"]'), "backgroundColor"); });
       document.querySelectorAll("#contrast-table tbody tr").forEach(function (row) {
-        var fg = rgb(row.querySelector("th span"), "color");
+        var fg = rgb(row.querySelector("[data-sample]"), "backgroundColor");
         var need = parseFloat(row.lastElementChild.textContent);
         row.querySelectorAll("td.num").forEach(function (cell, i) {
           if (i > 2) return;

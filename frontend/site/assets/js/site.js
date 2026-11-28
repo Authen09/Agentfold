@@ -71,7 +71,16 @@
         }
       });
 
+      // Safari doesn't focus clicked buttons/links, so a click inside the dropdown
+      // blurs to <body>. Ignore that blur; the click handler decides instead.
+      let pointerInside = false;
+      container.addEventListener("pointerdown", function () {
+        pointerInside = true;
+        window.setTimeout(function () { pointerInside = false; }, 400);
+      });
+
       container.addEventListener("focusout", function (event) {
+        if (pointerInside) return;
         if (!container.contains(event.relatedTarget)) setOpen(toggle, false);
       });
     });
@@ -174,6 +183,32 @@
     });
   }
 
+  /* ---------- horizontally scrolling code ---------- */
+  // A region that scrolls must be reachable by keyboard (WCAG 2.1.1). Only code
+  // blocks that actually overflow become tab stops.
+  function initScrollRegions() {
+    const blocks = Array.from(document.querySelectorAll("pre"));
+    if (!blocks.length) return;
+    function update() {
+      blocks.forEach(function (pre) {
+        if (pre.scrollWidth > pre.clientWidth) {
+          pre.tabIndex = 0;
+          pre.setAttribute("aria-label", "Code sample, scrolls horizontally");
+        } else {
+          pre.removeAttribute("tabindex");
+          pre.removeAttribute("aria-label");
+        }
+      });
+    }
+    update();
+    let frame;
+    window.addEventListener("resize", function () {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(update);
+    });
+    if (document.fonts) document.fonts.ready.then(update);
+  }
+
   /* ---------- scroll reveal ---------- */
   function initReveal() {
     const items = document.querySelectorAll("[data-reveal]");
@@ -197,6 +232,7 @@
     initDropdowns();
     initMobileNav();
     initCopyButtons();
+    initScrollRegions();
     initReveal();
   });
 })();

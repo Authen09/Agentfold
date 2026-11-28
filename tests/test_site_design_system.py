@@ -208,3 +208,76 @@ def test_dropdowns_are_disclosure_buttons() -> None:
 
 def test_build_script_is_executable() -> None:
     assert BUILD_SH.stat().st_mode & 0o111, "build.sh must be executable"
+
+
+# ---------- gaps closed after phase 2 ----------
+
+TAILWIND_PLATFORMS = [
+    "macos_arm64", "macos_x64", "linux_x64", "linux_arm64", "linux_x64_musl", "linux_arm64_musl",
+]
+
+
+@pytest.mark.parametrize("platform", TAILWIND_PLATFORMS)
+def test_build_script_pins_every_published_unix_platform(platform: str) -> None:
+    sh = BUILD_SH.read_text(encoding="utf-8")
+    assert re.search(rf'SHA_{platform}="[0-9a-f]{{64}}"', sh), f"no pinned checksum for {platform}"
+
+
+def test_font_preload_is_skipped_when_opened_from_disk() -> None:
+    # Chrome blocks crossorigin font preloads on file:// and logs a console error.
+    html = STYLEGUIDE.read_text(encoding="utf-8")
+    assert not re.search(r"<link[^>]*rel=\"preload\"", html), "preload must be added conditionally"
+    assert re.search(r"location\.protocol\s*!==\s*\"file:\"", html)
+
+
+# Pages in the agreed IA (frontend/REDESIGN_AUDIT.md) that later phases will build.
+# Remove each entry when its page lands; the test below forces that.
+PENDING_PAGES = {
+    "platform.html": "phase 4",
+    "routing.html": "phase 4",
+    "compile.html": "phase 4",
+    "benchmarks.html": "phase 4",
+    "docs.html": "phase 4",
+    "get-started.html": "phase 4",
+}
+
+
+def _pages() -> list[Path]:
+    return sorted(SITE.glob("*.html"))
+
+
+def _ids(page: Path) -> set[str]:
+    return set(re.findall(r'\bid="([^"]+)"', page.read_text(encoding="utf-8")))
+
+
+def test_pending_pages_do_not_exist_yet() -> None:
+    for name, phase in PENDING_PAGES.items():
+        assert not (SITE / name).exists(), f"{name} exists now: remove it from PENDING_PAGES ({phase})"
+
+
+@pytest.mark.parametrize("page", _pages(), ids=lambda p: p.name)
+def test_internal_links_resolve(page: Path) -> None:
+    html = page.read_text(encoding="utf-8")
+    problems = []
+    for href, text in re.findall(r'<a\b[^>]*href="([^"]*)"[^>]*>(.*?)</a>', html, re.S):
+        if re.match(r"[a-z]+:", href):
+            problems.append(f"external link {href!r}: none are confirmed yet")
+            continue
+        if href == "#":
+            if "github" not in re.sub(r"<[^>]+>", "", text).lower():
+                problems.append("bare '#' is reserved for the GitHub placeholder")
+            continue
+        path, _, anchor = href.partition("#")
+        target = page if not path else SITE / path
+        if not target.exists():
+            if path not in PENDING_PAGES:
+                problems.append(f"{href!r}: no such page")
+            continue
+        if anchor and anchor not in _ids(target):
+            problems.append(f"{href!r}: no element with id={anchor!r}")
+    assert not problems, "\n".join(problems)
+
+
+def test_header_and_footer_are_marked_canonical() -> None:
+    html = STYLEGUIDE.read_text(encoding="utf-8")
+    assert "HEADER (canonical" in html and "FOOTER (canonical" in html

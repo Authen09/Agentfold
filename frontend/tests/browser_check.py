@@ -1,0 +1,275 @@
+"""Cross-browser checks for the agentfold website.
+
+Runs every page in Chromium, Firefox and WebKit (Safari's engine) at phone,
+tablet and desktop sizes, and reports:
+
+  * horizontal overflow, console errors, failed or third-party requests
+  * whether the self-hosted fonts actually loaded
+  * keyboard behaviour of the header dropdowns and the mobile menu
+  * the copy-to-clipboard buttons
+  * an axe-core accessibility scan (WCAG 2.2 A/AA rules)
+
+Setup (once, everything stays inside frontend/):
+    python3 -m venv frontend/.venv
+    frontend/.venv/bin/pip install playwright==1.65.2
+    PLAYWRIGHT_BROWSERS_PATH=frontend/.browsers frontend/.venv/bin/playwright install chromium firefox webkit
+
+Run:
+    frontend/.venv/bin/python frontend/tests/browser_check.py [--browsers chromium webkit] [--shots]
+
+Exits non-zero if any check fails. This is not part of the pytest suite because it
+needs real browsers; it does not replace testing with a real screen reader.
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import hashlib
+import http.server
+import os
+import socketserver
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+FRONTEND = Path(__file__).resolve().parents[1]
+SITE = FRONTEND / "site"
+CACHE = FRONTEND / ".cache"
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(FRONTEND / ".browsers"))
+
+from playwright.sync_api import Browser, Page, sync_playwright  # noqa: E402
+
+# Pages rebuilt on the new design system. The old index.html joins in phase 3.
+PAGES = ["styleguide.html"]
+
+AXE_VERSION = "4.14.1"
+AXE_SHA256 = "29348999450cdf2849a8e70b7912fc2da85a849da39c0d0d5394f51d4a9ed95c"
+AXE_URL = f"https://cdn.jsdelivr.net/npm/axe-core@{AXE_VERSION}/axe.min.js"
+AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]
+
+VIEWPORTS = {
+    "phone": {"width": 375, "height": 812},
+    "tablet": {"width": 768, "height": 1024},
+    "desktop": {"width": 1280, "height": 900},
+}
+
+
+# ---------- helpers ----------
+
+def axe_source() -> str:
+    path = CACHE / f"axe-{AXE_VERSION}.min.js"
+    if not path.exists():
+        CACHE.mkdir(exist_ok=True)
+        # curl uses the system trust store; python.org builds of Python ship none.
+        data = subprocess.run(["curl", "-fsSL", AXE_URL], check=True, capture_output=True).stdout
+        if hashlib.sha256(data).hexdigest() != AXE_SHA256:
+            raise SystemExit("axe-core checksum mismatch; refusing to run it")
+        path.write_bytes(data)
+    return path.read_text(encoding="utf-8")
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+def serve() -> tuple[socketserver.TCPServer, str]:
+    handler = functools.partial(QuietHandler, directory=str(SITE))
+    # Threaded: WebKit holds a spare connection open, which stalls a single-threaded server.
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+class Report:
+    def __init__(self) -> None:
+        self.failures: list[str] = []
+        self.passes = 0
+
+    def check(self, ok: bool, label: str, detail: object = "") -> None:
+        if ok:
+            self.passes += 1
+        else:
+            self.failures.append(f"{label}: {detail}" if detail != "" else label)
+
+
+def open_page(browser: Browser, url: str, viewport: str, engine: str, base: str):
+    options: dict = {"viewport": VIEWPORTS[viewport]}
+    if viewport == "phone" and engine != "firefox":  # Firefox has no mobile emulation
+        options.update(is_mobile=True, has_touch=True, device_scale_factor=3)
+    if engine == "chromium":
+        options["permissions"] = ["clipboard-read", "clipboard-write"]
+    context = browser.new_context(**options)
+    context.set_default_timeout(5000)
+    page = context.new_page()
+    problems: list[str] = []
+    page.on("console", lambda m: problems.append(f"console {m.type}: {m.text}") if m.type == "error" else None)
+    page.on("pageerror", lambda e: problems.append(f"page error: {e}"))
+    page.on("requestfailed", lambda r: problems.append(f"request failed: {r.url}"))
+    page.on("request", lambda r: problems.append(f"third-party request: {r.url}")
+            if not r.url.startswith((base, "data:", "blob:")) else None)
+    page.goto(url, wait_until="networkidle")
+    page.evaluate("document.fonts.ready")
+    return context, page, problems
+
+
+OVERFLOW_JS = """() => {
+  const vw = document.documentElement.clientWidth;
+  const bad = [...document.querySelectorAll('body *')].filter(e => {
+    if (e.closest('[hidden], [role=region], pre, .skip-link')) return false;
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.right > vw + 0.5;
+  }).slice(0, 5).map(e => e.tagName.toLowerCase() + '.' + String(e.className).split(' ')[0]);
+  return { scroll: document.documentElement.scrollWidth, vw, bad };
+}"""
+
+
+# ---------- checks ----------
+
+def check_layout(page: Page, report: Report, label: str, problems: list[str]) -> None:
+    result = page.evaluate(OVERFLOW_JS)
+    report.check(result["scroll"] <= result["vw"] and not result["bad"], f"{label} no horizontal overflow", result)
+    fonts = page.evaluate("""() => ({ sans: document.fonts.check('16px Geist'),
+                                      mono: document.fonts.check('16px "Geist Mono"') })""")
+    report.check(fonts["sans"] and fonts["mono"], f"{label} fonts loaded", fonts)
+    report.check(not problems, f"{label} no console errors or stray requests", problems)
+
+
+def check_dropdowns(page: Page, report: Report, label: str) -> None:
+    toggle = page.locator("[data-dropdown-toggle]").first
+    if not toggle.count():
+        return
+    panel_id = toggle.get_attribute("aria-controls")
+    panel = page.locator(f"#{panel_id}")
+
+    toggle.focus()
+    page.keyboard.press("ArrowDown")
+    first_item = panel.locator("a, button").first
+    report.check(panel.is_visible() and toggle.get_attribute("aria-expanded") == "true",
+                 f"{label} ArrowDown opens dropdown")
+    report.check(first_item.evaluate("el => el === document.activeElement"),
+                 f"{label} ArrowDown focuses first item")
+    page.keyboard.press("ArrowDown")
+    report.check(panel.locator("a, button").nth(1).evaluate("el => el === document.activeElement"),
+                 f"{label} ArrowDown moves through items")
+    page.keyboard.press("Escape")
+    report.check(not panel.is_visible() and toggle.evaluate("el => el === document.activeElement"),
+                 f"{label} Escape closes and returns focus")
+    page.keyboard.press("Enter")
+    report.check(panel.is_visible(), f"{label} Enter opens dropdown")
+    page.keyboard.press("Escape")
+
+    # Safari doesn't focus a clicked button, so a second click must still close the panel.
+    toggle.click()
+    report.check(panel.is_visible(), f"{label} clicking the toggle opens it")
+    toggle.click()
+    report.check(not panel.is_visible(), f"{label} clicking the toggle again closes it")
+
+    toggle.click()
+    page.mouse.click(5, 400)
+    report.check(not panel.is_visible(), f"{label} click outside closes dropdown")
+
+    # Safari does not focus clicked buttons or links; the panel must survive the click.
+    start = page.url
+    toggle.click()
+    item = panel.locator("a").nth(1)
+    href = item.get_attribute("href")
+    item.click()
+    page.wait_for_url(lambda u: u != start)
+    report.check(page.url.split("#")[0].endswith(href.split("#")[0]), f"{label} dropdown links navigate", page.url)
+    page.go_back()
+
+
+def check_scroll_regions(page: Page, report: Report, label: str) -> None:
+    unreachable = page.evaluate("""() => [...document.querySelectorAll('pre, [role=region]')]
+        .filter(e => e.scrollWidth > e.clientWidth && e.tabIndex < 0)
+        .map(e => e.tagName.toLowerCase() + '.' + String(e.className).split(' ')[0])""")
+    report.check(not unreachable, f"{label} horizontally scrolling regions are keyboard-reachable", unreachable)
+
+
+def check_mobile_menu(page: Page, report: Report, label: str) -> None:
+    toggle = page.locator("[data-menu-toggle]")
+    if not toggle.count():
+        return
+    menu = page.locator(f"#{toggle.get_attribute('aria-controls')}")
+    report.check(toggle.is_visible() and not menu.is_visible(), f"{label} menu button shown, menu closed")
+    toggle.click()
+    report.check(menu.is_visible() and toggle.get_attribute("aria-expanded") == "true", f"{label} menu opens")
+    overflow = page.evaluate(OVERFLOW_JS)
+    report.check(not overflow["bad"], f"{label} open menu fits the screen", overflow)
+    page.keyboard.press("Escape")
+    report.check(not menu.is_visible() and toggle.evaluate("el => el === document.activeElement"),
+                 f"{label} Escape closes menu and returns focus")
+
+
+def check_copy(page: Page, report: Report, label: str) -> None:
+    button = page.locator(".copy-btn").first
+    if not button.count():
+        return
+    button.click()
+    page.wait_for_timeout(250)
+    report.check(button.inner_text().strip() == "Copied", f"{label} copy button copies",
+                 button.inner_text().strip())
+
+
+def check_axe(page: Page, report: Report, label: str, axe: str) -> None:
+    page.add_script_tag(content=axe)
+    result = page.evaluate("tags => axe.run(document, { runOnly: { type: 'tag', values: tags } })", AXE_TAGS)
+    violations = [f"{v['id']} ({v['impact']}, {len(v['nodes'])} nodes): {v['help']}" for v in result["violations"]]
+    report.check(not violations, f"{label} axe-core: no WCAG A/AA violations", violations)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--browsers", nargs="+", default=["chromium", "firefox", "webkit"])
+    parser.add_argument("--shots", action="store_true", help="save full-page screenshots to frontend/.cache/shots")
+    args = parser.parse_args()
+
+    axe = axe_source()
+    server, base = serve()
+    report = Report()
+    shots = CACHE / "shots"
+    if args.shots:
+        shots.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with sync_playwright() as pw:
+            for engine in args.browsers:
+                browser = getattr(pw, engine).launch()
+                for name in PAGES:
+                    url = f"{base}/{name}"
+                    for viewport in VIEWPORTS:
+                        label = f"[{engine} {viewport} {name}]"
+                        context, page, problems = open_page(browser, url, viewport, engine, base)
+                        steps = [lambda: check_layout(page, report, label, problems),
+                                 lambda: check_scroll_regions(page, report, label)]
+                        if viewport == "desktop":
+                            steps += [lambda: check_dropdowns(page, report, label),
+                                      lambda: check_copy(page, report, label),
+                                      lambda: check_axe(page, report, label, axe)]
+                        if viewport == "phone":
+                            steps.append(lambda: check_mobile_menu(page, report, label))
+                        for step in steps:
+                            try:
+                                step()
+                            except Exception as exc:  # a crashed check is a failed check
+                                report.check(False, f"{label} {step.__code__.co_names[0]} crashed",
+                                             str(exc).splitlines()[0])
+                        if args.shots:
+                            page.screenshot(path=str(shots / f"{name}-{engine}-{viewport}.png"), full_page=True)
+                        context.close()
+                browser.close()
+    finally:
+        server.shutdown()
+
+    print(f"{report.passes} checks passed, {len(report.failures)} failed")
+    for failure in report.failures:
+        print("  FAIL", failure)
+    return 1 if report.failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
