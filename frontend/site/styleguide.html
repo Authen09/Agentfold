@@ -400,6 +400,38 @@ AGENTFOLD_MAX_USD=100 GATEWAY_BUDGET_DB=budget.db \
         </form>
       </div>
     </section>
+
+    <!-- Interactive -->
+    <section id="interactive" class="section border-t border-line">
+      <div class="container-site">
+        <p class="eyebrow">11 · Interactive and diagram parts</p>
+        <h2 class="mt-3 text-h2 font-semibold">Toggles, tabs, nodes, lists, skeletons</h2>
+        <p class="mt-3 max-w-prose text-muted">Used by the homepage diagrams. Off-path nodes use a dashed outline and quieter text, never low opacity, so they stay readable.</p>
+        <div class="mt-8 grid gap-6 lg:grid-cols-2">
+          <div class="card grid gap-5">
+            <div class="toggle-group" role="group" aria-label="Example toggle" data-toggle-group data-toggle-target="sg-paths" data-toggle-attr="data-path">
+              <button type="button" data-value="gateway" aria-pressed="true">Gateway</button>
+              <button type="button" data-value="library" aria-pressed="false">Library</button>
+            </div>
+            <div id="sg-paths" data-path="gateway" class="grid gap-2 sm:grid-cols-2">
+              <div class="node" data-paths="gateway"><span class="node-title">On the gateway path <span class="badge badge-live">Live</span></span><span class="node-sub">full emphasis</span></div>
+              <div class="node" data-paths="library"><span class="node-title">On the library path</span><span class="node-sub">dashed when off-path</span></div>
+            </div>
+            <div class="grid gap-2" aria-hidden="true"><div class="skeleton h-3 w-full"></div><div class="skeleton h-3 w-2/3"></div></div>
+          </div>
+          <div class="card">
+            <div data-tabs>
+              <div class="tab-list" role="tablist" aria-label="Example tabs">
+                <button type="button" class="tab" role="tab" id="sg-tab-a" aria-controls="sg-panel-a" aria-selected="true">Available today</button>
+                <button type="button" class="tab" role="tab" id="sg-tab-b" aria-controls="sg-panel-b" aria-selected="false">Planned</button>
+              </div>
+              <div role="tabpanel" id="sg-panel-a" aria-labelledby="sg-tab-a" class="pt-4"><ul class="check-list"><li>Shipped capability, mint check</li><li><strong>Emphasis</strong> for the key term</li></ul></div>
+              <div role="tabpanel" id="sg-panel-b" aria-labelledby="sg-tab-b" class="pt-4"><ul class="check-list plan-list"><li>Planned capability, dashed circle</li></ul></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <!-- ===================== FOOTER (canonical: copy verbatim to every page) ===================== -->

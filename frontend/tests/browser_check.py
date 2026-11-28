@@ -41,8 +41,8 @@ os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(FRONTEND / ".browsers"))
 
 from playwright.sync_api import Browser, Page, sync_playwright  # noqa: E402
 
-# Pages rebuilt on the new design system. The old index.html joins in phase 3.
-PAGES = ["styleguide.html"]
+# Pages rebuilt on the new design system.
+PAGES = ["index.html", "get-started.html", "styleguide.html"]
 
 AXE_VERSION = "4.14.1"
 AXE_SHA256 = "29348999450cdf2849a8e70b7912fc2da85a849da39c0d0d5394f51d4a9ed95c"
@@ -75,10 +75,17 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+class QuietServer(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address) -> None:
+        # Browsers drop spare connections on page close; that's not a site error.
+        if not isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
+            super().handle_error(request, client_address)
+
+
 def serve() -> tuple[socketserver.TCPServer, str]:
     handler = functools.partial(QuietHandler, directory=str(SITE))
     # Threaded: WebKit holds a spare connection open, which stalls a single-threaded server.
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server = QuietServer(("127.0.0.1", 0), handler)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}"
@@ -183,6 +190,86 @@ def check_dropdowns(page: Page, report: Report, label: str) -> None:
     page.go_back()
 
 
+def check_toggles(page: Page, report: Report, label: str) -> None:
+    for group in page.locator("[data-toggle-group]").all():
+        if not group.is_visible():
+            continue
+        target_id = group.get_attribute("data-toggle-target")
+        attr = group.get_attribute("data-toggle-attr")
+        buttons = group.locator("button[data-value]")
+        second = buttons.nth(1)
+        second.click()
+        value = page.locator(f"#{target_id}").get_attribute(attr)
+        report.check(value == second.get_attribute("data-value") and second.get_attribute("aria-pressed") == "true",
+                     f"{label} toggle {target_id}/{attr} switches", value)
+        buttons.nth(0).click()
+
+    flow = page.locator("#route-flow")
+    if flow.count():
+        page.locator('[data-toggle-target="route-flow"][data-toggle-attr="data-mode"] [data-value="shadow"]').click()
+        shadow_steps = flow.locator('[data-mode-only="shadow"]').first.is_visible()
+        active_hidden = not flow.locator('[data-mode-only="active"]').first.is_visible()
+        report.check(shadow_steps and active_hidden, f"{label} shadow mode shows the shadow flow only")
+        page.locator('[data-toggle-target="route-flow"][data-toggle-attr="data-mode"] [data-value="active"]').click()
+
+
+def check_pillars(page: Page, report: Report, label: str) -> None:
+    buttons = page.locator("[data-pillar]")
+    if not buttons.count():
+        return
+    buttons.nth(2).click()
+    name = buttons.nth(2).get_attribute("data-pillar")
+    shown = [d.get_attribute("data-pillar-detail") for d in page.locator("[data-pillar-detail]").all() if d.is_visible()]
+    report.check(shown == [name], f"{label} pillar shows exactly its own details", shown)
+
+
+def check_tabs(page: Page, report: Report, label: str) -> None:
+    tabs = page.locator('[data-tabs] [role="tab"]')
+    if not tabs.count():
+        return
+    tabs.first.focus()
+    page.keyboard.press("ArrowRight")
+    second_panel = page.locator(f"#{tabs.nth(1).get_attribute('aria-controls')}")
+    first_panel = page.locator(f"#{tabs.first.get_attribute('aria-controls')}")
+    report.check(tabs.nth(1).get_attribute("aria-selected") == "true" and second_panel.is_visible()
+                 and not first_panel.is_visible(), f"{label} ArrowRight selects the next tab")
+    page.keyboard.press("End")
+    last = tabs.nth(tabs.count() - 1)
+    report.check(last.get_attribute("aria-selected") == "true" and last.evaluate("el => el === document.activeElement"),
+                 f"{label} End selects the last tab")
+    tabs.first.click()
+
+
+def check_filter(page: Page, report: Report, label: str) -> None:
+    group = page.locator("[data-filter-group]")
+    if not group.count():
+        return
+    rows = page.locator(f"#{group.get_attribute('data-filter-target')} tbody tr")
+    expected = {"hurts": 4, "helps": 3, "mixed": 3, "all": 10}
+    for name, n in expected.items():
+        group.locator(f'[data-filter="{name}"]').click()
+        visible = sum(1 for r in rows.all() if r.is_visible())
+        report.check(visible == n, f"{label} filter '{name}' shows {n} rows", visible)
+
+
+def check_form(page: Page, report: Report, label: str) -> None:
+    form = page.locator("[data-audit-form]")
+    if not form.count():
+        return
+    form.locator('button[type="submit"]').click()
+    errors = [e for e in form.locator(".field-error").all() if e.is_visible()]
+    report.check(len(errors) == 4, f"{label} empty submit flags all four fields", len(errors))
+    report.check(page.evaluate("document.activeElement.id") == "name", f"{label} focus moves to the first error")
+    page.fill("#name", "Ada Lovelace")
+    page.fill("#email", "ada@example.com")
+    page.select_option("#workflow", "rag_answer")
+    page.fill("#message", "Five-agent LangGraph RAG pipeline on Haiku.")
+    form.locator('button[type="submit"]').click()
+    banner = page.locator("#form-banner")
+    report.check(banner.is_visible() and "nothing was sent" in banner.inner_text(),
+                 f"{label} valid submit shows the honest preview banner", banner.inner_text())
+
+
 def check_scroll_regions(page: Page, report: Report, label: str) -> None:
     unreachable = page.evaluate("""() => [...document.querySelectorAll('pre, [role=region]')]
         .filter(e => e.scrollWidth > e.clientWidth && e.tabIndex < 0)
@@ -247,9 +334,14 @@ def main() -> int:
                         steps = [lambda: check_layout(page, report, label, problems),
                                  lambda: check_scroll_regions(page, report, label)]
                         if viewport == "desktop":
-                            steps += [lambda: check_dropdowns(page, report, label),
+                            steps += [lambda: check_axe(page, report, label, axe),
+                                      lambda: check_toggles(page, report, label),
+                                      lambda: check_pillars(page, report, label),
+                                      lambda: check_tabs(page, report, label),
+                                      lambda: check_filter(page, report, label),
+                                      lambda: check_form(page, report, label),
                                       lambda: check_copy(page, report, label),
-                                      lambda: check_axe(page, report, label, axe)]
+                                      lambda: check_dropdowns(page, report, label)]
                         if viewport == "phone":
                             steps.append(lambda: check_mobile_menu(page, report, label))
                         for step in steps:

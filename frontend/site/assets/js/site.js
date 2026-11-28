@@ -209,6 +209,118 @@
     if (document.fonts) document.fonts.ready.then(update);
   }
 
+  /* ---------- segmented toggles ----------
+     <div data-toggle-group data-toggle-target="id" data-toggle-attr="data-x" [data-toggle-caption="id"]>
+       <button data-value="a" aria-pressed="true" [data-caption="…"]> */
+  function initToggleGroups() {
+    document.querySelectorAll("[data-toggle-group]").forEach(function (group) {
+      const target = document.getElementById(group.dataset.toggleTarget);
+      const attr = group.dataset.toggleAttr;
+      const caption = group.dataset.toggleCaption && document.getElementById(group.dataset.toggleCaption);
+      const buttons = Array.from(group.querySelectorAll("button[data-value]"));
+      if (!target || !attr) return;
+      buttons.forEach(function (button) {
+        button.addEventListener("click", function () {
+          buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b === button)); });
+          target.setAttribute(attr, button.dataset.value);
+          if (caption && button.dataset.caption) caption.textContent = button.dataset.caption;
+        });
+      });
+    });
+  }
+
+  /* ---------- architecture pillars: one detail panel at a time ---------- */
+  function initPillars() {
+    const buttons = Array.from(document.querySelectorAll("[data-pillar]"));
+    const details = Array.from(document.querySelectorAll("[data-pillar-detail]"));
+    if (!buttons.length) return;
+    buttons.forEach(function (button) {
+      button.setAttribute("aria-controls", "pillar-" + button.dataset.pillar);
+      button.addEventListener("click", function () {
+        buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b === button)); });
+        let shown;
+        details.forEach(function (d) {
+          const on = d.dataset.pillarDetail === button.dataset.pillar;
+          d.classList.toggle("is-active", on);
+          if (on) shown = d;
+        });
+        // On narrow screens the details sit below the whole diagram: bring them into view.
+        if (shown && !window.matchMedia("(min-width: 1024px)").matches) {
+          const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          shown.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "nearest" });
+        }
+      });
+    });
+    details.forEach(function (d) { d.id = "pillar-" + d.dataset.pillarDetail; });
+  }
+
+  /* ---------- tabs (WAI-ARIA tabs pattern, automatic activation) ---------- */
+  function initTabs() {
+    document.querySelectorAll("[data-tabs]").forEach(function (root) {
+      const tabs = Array.from(root.querySelectorAll('[role="tab"]'));
+      const panels = tabs.map(function (t) { return document.getElementById(t.getAttribute("aria-controls")); });
+
+      function select(index, focus) {
+        tabs.forEach(function (tab, i) {
+          const on = i === index;
+          tab.setAttribute("aria-selected", String(on));
+          tab.tabIndex = on ? 0 : -1;
+          if (panels[i]) panels[i].hidden = !on;
+        });
+        if (focus) tabs[index].focus();
+      }
+
+      tabs.forEach(function (tab, i) {
+        tab.addEventListener("click", function () { select(i, false); });
+        tab.addEventListener("keydown", function (event) {
+          const keys = { ArrowRight: 1, ArrowLeft: -1 };
+          if (event.key in keys) {
+            event.preventDefault();
+            select((i + keys[event.key] + tabs.length) % tabs.length, true);
+          } else if (event.key === "Home") {
+            event.preventDefault(); select(0, true);
+          } else if (event.key === "End") {
+            event.preventDefault(); select(tabs.length - 1, true);
+          }
+        });
+      });
+      panels.forEach(function (p) { if (p) p.tabIndex = -1; });
+      const initial = tabs.findIndex(function (t) { return t.getAttribute("aria-selected") === "true"; });
+      select(initial < 0 ? 0 : initial, false);
+    });
+  }
+
+  /* ---------- benchmark verdict filter ---------- */
+  function initFilters() {
+    document.querySelectorAll("[data-filter-group]").forEach(function (group) {
+      const table = document.getElementById(group.dataset.filterTarget);
+      if (!table) return;
+      const rows = Array.from(table.querySelectorAll("tbody tr[data-verdict]"));
+      const buttons = Array.from(group.querySelectorAll("button[data-filter]"));
+      const status = group.parentElement.querySelector("[data-filter-status]");
+      const labels = { all: "all verdicts", helps: "compile helps", mixed: "mixed", hurts: "compile hurts" };
+
+      function count(filter) {
+        return filter === "all" ? rows.length : rows.filter(function (r) { return r.dataset.verdict === filter; }).length;
+      }
+      group.querySelectorAll("[data-count]").forEach(function (el) { el.textContent = String(count(el.dataset.count)); });
+
+      buttons.forEach(function (button) {
+        button.addEventListener("click", function () {
+          const filter = button.dataset.filter;
+          buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b === button)); });
+          rows.forEach(function (r) {
+            r.classList.toggle("is-filtered", filter !== "all" && r.dataset.verdict !== filter);
+          });
+          if (status) {
+            const n = count(filter);
+            status.textContent = "Showing " + n + (n === 1 ? " workflow" : " workflows") + ": " + labels[filter] + ".";
+          }
+        });
+      });
+    });
+  }
+
   /* ---------- scroll reveal ---------- */
   function initReveal() {
     const items = document.querySelectorAll("[data-reveal]");
@@ -233,6 +345,10 @@
     initMobileNav();
     initCopyButtons();
     initScrollRegions();
+    initToggleGroups();
+    initPillars();
+    initTabs();
+    initFilters();
     initReveal();
   });
 })();

@@ -96,6 +96,7 @@
   h1, h2, h3, h4 { text-wrap: balance; }
   p { text-wrap: pretty; }
   [id] { scroll-margin-top: 5.5rem; }
+  .grid > * { min-width: 0; } /* let grid tracks shrink below long code lines */
   ::selection { background: var(--color-mint); color: var(--color-canvas); }
 
   :focus-visible {
@@ -518,6 +519,180 @@
   .footer-link { color: var(--color-muted); transition: color 0.15s; }
   .footer-link:hover { color: var(--color-fg); }
 
+  /* segmented toggle (aria-pressed buttons) */
+  .toggle-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    background: var(--color-surface);
+  }
+  .toggle-group button {
+    min-height: 2.25rem;
+    padding: 0 0.875rem;
+    border-radius: 7px;
+    color: var(--color-muted);
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s;
+  }
+  .toggle-group button:hover { color: var(--color-fg); }
+  .toggle-group button[aria-pressed="true"] {
+    background: var(--color-raised);
+    color: var(--color-fg);
+    box-shadow: inset 0 0 0 1px var(--color-line-strong);
+  }
+  html:not(.js) [data-toggle-group] { display: none; }
+  .js [data-pillar-detail]:not(.is-active) { display: none; }
+  .js .compile-table tr.is-filtered { display: none; }
+
+  /* tabs */
+  .tab-list {
+    display: flex;
+    gap: 0.25rem;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--color-line);
+    scrollbar-width: none;
+  }
+  .tab {
+    flex: none;
+    min-height: 2.75rem;
+    padding: 0 0.5rem;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    color: var(--color-muted);
+    font-size: 0.9rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 0.15s, border-color 0.15s;
+  }
+  .tab:hover { color: var(--color-fg); }
+  @media (min-width: 640px) { .tab { padding: 0 0.875rem; } }
+  .tab[aria-selected="true"] { color: var(--color-fg); border-bottom-color: var(--color-mint); }
+
+  /* checklists */
+  .check-list { display: grid; gap: 0.625rem; }
+  .check-list > li { position: relative; padding-left: 1.625rem; color: var(--color-muted); font-size: 0.9375rem; line-height: 1.55; }
+  .check-list > li::before {
+    content: "";
+    position: absolute;
+    left: 0.125rem;
+    top: 0.45em;
+    width: 0.75rem;
+    height: 0.4rem;
+    border-left: 2px solid var(--color-mint);
+    border-bottom: 2px solid var(--color-mint);
+    rotate: -45deg;
+  }
+  .check-list > li strong { color: var(--color-fg); font-weight: 500; }
+  .plan-list > li::before {
+    border: 1.5px dashed var(--color-line-strong);
+    border-radius: 999px;
+    width: 0.75rem;
+    height: 0.75rem;
+    top: 0.35em;
+    rotate: 0deg;
+  }
+
+  /* diagram nodes */
+  .node {
+    display: grid;
+    gap: 0.125rem;
+    min-width: 0;
+    padding: 0.75rem 0.875rem;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-control);
+    background: var(--color-raised);
+    text-align: left;
+    transition: opacity 0.25s, border-color 0.2s, background-color 0.2s;
+  }
+  .node-title { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; color: var(--color-fg); font-size: 0.875rem; font-weight: 500; }
+  .node-sub { color: var(--color-muted); font-size: 0.78rem; line-height: 1.45; }
+  button.node { cursor: pointer; width: 100%; }
+  button.node:hover { border-color: var(--color-line-strong); }
+  .node[aria-pressed="true"] { border-color: var(--color-mint); background: color-mix(in oklab, var(--color-mint-tint) 70%, var(--color-raised)); }
+  .node-core { border-color: color-mix(in oklab, var(--color-mint) 45%, transparent); background: var(--color-surface); }
+
+  /* integration-path dimming: [data-paths] lists the paths a node belongs to */
+  /* off-path items stay readable (WCAG AA): dashed outline and quieter text, never low opacity */
+  [data-path="gateway"] [data-paths]:not([data-paths~="gateway"]),
+  [data-path="library"] [data-paths]:not([data-paths~="library"]) {
+    border-style: dashed;
+    border-color: var(--color-line-strong);
+    background: transparent;
+    color: var(--color-faint);
+  }
+  [data-path="gateway"] [data-paths]:not([data-paths~="gateway"]) :is(.node-title, .node-sub),
+  [data-path="library"] [data-paths]:not([data-paths~="library"]) :is(.node-title, .node-sub) { color: var(--color-faint); }
+  [data-path="gateway"] .node[data-paths~="gateway"]:not([aria-pressed="true"]),
+  [data-path="library"] .node[data-paths~="library"]:not([aria-pressed="true"]) { border-color: color-mix(in oklab, var(--color-mint) 40%, var(--color-line)); }
+
+  /* animated connectors */
+  .flow-v {
+    width: 2px;
+    height: 1.75rem;
+    margin-inline: auto;
+    background: repeating-linear-gradient(to bottom, var(--color-mint) 0 5px, transparent 5px 10px);
+    background-size: 2px 20px;
+    animation: flow-down 1.1s linear infinite;
+    opacity: 0.8;
+  }
+  .flow-h {
+    height: 2px;
+    background: repeating-linear-gradient(to right, var(--color-mint) 0 5px, transparent 5px 10px);
+    background-size: 20px 2px;
+    animation: flow-right 1.1s linear infinite;
+    opacity: 0.8;
+  }
+  @keyframes flow-down { to { background-position: 0 20px; } }
+  @keyframes flow-right { to { background-position: 20px 0; } }
+
+  /* routing flow */
+  .route-step { display: grid; grid-template-columns: 2rem 1fr; gap: 0.75rem; align-items: start; transition: opacity 0.25s; }
+  .route-step-num {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border: 1px solid var(--color-line-strong);
+    border-radius: 999px;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--color-muted);
+    background: var(--color-canvas);
+  }
+  .route-step[data-tone="mint"] .route-step-num { border-color: var(--color-mint); color: var(--color-mint); }
+  .route-step[data-tone="blue"] .route-step-num { border-color: var(--color-blue); color: var(--color-blue); }
+  .route-flow[data-mode="active"] [data-mode-only="shadow"],
+  .route-flow[data-mode="shadow"] [data-mode-only="active"] { display: none; }
+  .route-flow[data-outcome="accept"] [data-branch="escalate"] :is(p, .route-step-num),
+  .route-flow[data-outcome="escalate"] [data-branch="accept"] :is(p, .route-step-num) { color: var(--color-faint); }
+  .route-flow[data-outcome="accept"] [data-branch="escalate"] .route-step-num,
+  .route-flow[data-outcome="escalate"] [data-branch="accept"] .route-step-num { border-style: dashed; border-color: var(--color-line-strong); }
+  .route-flow [data-branch] p { transition: color 0.2s; }
+  .route-flow[data-mode="shadow"] [data-outcome-control] { visibility: hidden; }
+
+  /* compile schematic */
+  .seg-row { display: flex; gap: 3px; height: 0.75rem; }
+  .seg { height: 100%; border-radius: 3px; }
+  .seg-task { background: var(--color-blue); opacity: 0.75; }
+  .seg-prior { background: var(--color-line-strong); }
+  .seg-new { background: var(--color-mint); }
+  .seg-cached { background: var(--color-mint-tint); border: 1px dashed color-mix(in oklab, var(--color-mint) 60%, transparent); }
+  .legend-swatch { display: inline-block; width: 0.75rem; height: 0.5rem; border-radius: 2px; vertical-align: middle; }
+
+  /* skeletons for illustrative previews */
+  .skeleton {
+    border-radius: 4px;
+    background: linear-gradient(90deg, var(--color-raised) 0%, color-mix(in oklab, var(--color-raised) 70%, var(--color-line-strong)) 50%, var(--color-raised) 100%);
+    background-size: 200% 100%;
+    animation: shimmer 2.6s ease-in-out infinite;
+  }
+  @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
   /* backgrounds */
   .bg-grid {
     background-image:
@@ -526,6 +701,9 @@
     background-size: 56px 56px;
     background-position: -1px -1px;
   }
+
+  .mask-fade-top { mask-image: radial-gradient(ellipse 80% 70% at 70% 0%, black, transparent); }
+  .mask-fade-bottom { mask-image: radial-gradient(ellipse 60% 80% at 50% 100%, black, transparent); }
 
   /* scroll reveal: only hides content once JS has confirmed it can reveal it */
   .js [data-reveal]:not(.is-visible) { opacity: 0; translate: 0 12px; }

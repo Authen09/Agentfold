@@ -238,7 +238,6 @@ PENDING_PAGES = {
     "compile.html": "phase 4",
     "benchmarks.html": "phase 4",
     "docs.html": "phase 4",
-    "get-started.html": "phase 4",
 }
 
 
@@ -281,3 +280,18 @@ def test_internal_links_resolve(page: Path) -> None:
 def test_header_and_footer_are_marked_canonical() -> None:
     html = STYLEGUIDE.read_text(encoding="utf-8")
     assert "HEADER (canonical" in html and "FOOTER (canonical" in html
+
+
+def _between(html: str, start: str, end: str) -> str:
+    return html.split(start, 1)[1].split(end, 1)[0]
+
+
+@pytest.mark.parametrize("page", _pages(), ids=lambda p: p.name)
+def test_header_and_footer_match_the_canonical_copy(page: Path) -> None:
+    canonical = STYLEGUIDE.read_text(encoding="utf-8")
+    html = page.read_text(encoding="utf-8")
+    for start, end in (("<!-- ===================== HEADER", "<!-- ===================== /HEADER"),
+                       ("<!-- ===================== FOOTER", "<!-- ===================== /FOOTER")):
+        assert start in html, f"{page.name} lacks the canonical {start.split()[-1].lower()}"
+        mine = _between(html, start, end).replace(' aria-current="page"', "")
+        assert mine == _between(canonical, start, end), f"{page.name}: {start.split()[-1].lower()} drifted"
