@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>agentfold — the control plane for AI inference optimisation</title>
-  <meta name="description" content="Open-source optimisation layer for AI applications: route requests to cheaper models when it's safe, compile compatible multi-agent workflows, and measure the quality impact of every optimisation.">
+  <meta name="description" content="Open-source optimisation layer for AI apps: route requests to cheaper models when it's safe, compile compatible workflows, and measure the quality impact.">
   <meta name="theme-color" content="#090B0F">
   <meta property="og:title" content="agentfold — the control plane for AI inference optimisation">
   <meta property="og:description" content="Route smarter. Compile selectively. Measure every trade-off. Open source, with every benchmark published, including the failures.">
@@ -323,7 +323,7 @@
           <div class="card" data-pillar-detail="governance" data-status="partial">
             <div class="flex flex-wrap items-center gap-3"><h3 class="text-h3 font-semibold">Governance and compute management</h3><span class="badge badge-partial">Partial</span></div>
             <div class="mt-4 grid gap-6 md:grid-cols-2">
-              <ul class="check-list"><li>Per-key monthly budgets that survive restarts</li><li>Per-key rate limits and hashed keys</li><li>A process-wide spend cap on every LLM call</li></ul>
+              <ul class="check-list"><li>Per-key monthly budgets, persisted across restarts when a budget database is set</li><li>Per-key rate limits and hashed keys</li><li>A process-wide spend cap on every LLM call</li></ul>
               <ul class="check-list plan-list"><li>Planned: organisation and application budgets, model allowlists, team permissions, audit logs, alerts</li></ul>
             </div>
           </div>
@@ -554,12 +554,12 @@ agentfold bench examples.graphs.linear:graph --dataset golden.jsonl \
         <h2 class="mt-4 max-w-3xl text-h2 font-semibold">Set the rules for how your AI applications spend.</h2>
         <p class="lead mt-5 max-w-prose">Per-key controls ship in the gateway today. Organisation-wide policy is the next layer.</p>
         <div class="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <div class="node p-4" data-status="live"><span class="node-title">Per-key monthly budgets <span class="badge badge-live">Live</span></span><span class="node-sub">persisted in SQLite; fail open or reject at the cap</span></div>
+          <div class="node p-4" data-status="live"><span class="node-title">Per-key monthly budgets <span class="badge badge-live">Live</span></span><span class="node-sub">persisted in SQLite when configured; fail open or reject at the cap</span></div>
           <div class="node p-4" data-status="live"><span class="node-title">Per-key rate limits <span class="badge badge-live">Live</span></span><span class="node-sub">requests per minute, per key</span></div>
-          <div class="node p-4" data-status="live"><span class="node-title">Hashed API keys <span class="badge badge-live">Live</span></span><span class="node-sub">the config file holds no plaintext keys</span></div>
+          <div class="node p-4" data-status="live"><span class="node-title">Hashed API keys <span class="badge badge-live">Live</span></span><span class="node-sub">store keys as hashes so the config needn't hold plaintext</span></div>
           <div class="node p-4" data-status="live"><span class="node-title">Process-wide spend cap <span class="badge badge-live">Live</span></span><span class="node-sub">a hard backstop on every LLM call</span></div>
           <div class="node p-4" data-status="live"><span class="node-title">Key-to-route binding <span class="badge badge-live">Live</span></span><span class="node-sub">each key can use only its route's models</span></div>
-          <div class="node p-4" data-status="live"><span class="node-title">Self-hosted deployment <span class="badge badge-live">Live</span></span><span class="node-sub">Docker image; TLS at your reverse proxy</span></div>
+          <div class="node p-4" data-status="live"><span class="node-title">Self-hosted deployment <span class="badge badge-live">Live</span></span><span class="node-sub">build and run the included Dockerfile; TLS at your reverse proxy</span></div>
           <div class="node p-4" data-status="roadmap"><span class="node-title">Organisation budgets <span class="badge badge-roadmap">Roadmap</span></span><span class="node-sub">one budget across teams and applications</span></div>
           <div class="node p-4" data-status="roadmap"><span class="node-title">Application-level limits <span class="badge badge-roadmap">Roadmap</span></span><span class="node-sub">spending limits per application</span></div>
           <div class="node p-4" data-status="roadmap"><span class="node-title">Model and provider policies <span class="badge badge-roadmap">Roadmap</span></span><span class="node-sub">allowlists and provider restrictions</span></div>

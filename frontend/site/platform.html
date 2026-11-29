@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Platform — agentfold</title>
-  <meta name="description" content="The five pillars of the agentfold inference optimisation platform, and the real status of each: what ships today, what is partly built, and what is on the roadmap.">
+  <meta name="description" content="The five pillars of the agentfold inference optimisation platform, and the real status of each: what ships today, what's partly built, what's planned.">
   <meta name="theme-color" content="#090B0F">
   <script>
     document.documentElement.classList.add("js");
@@ -308,12 +308,12 @@
           <div>
             <h3 class="font-mono text-xs uppercase tracking-[0.12em] text-faint">Available today</h3>
             <ul class="check-list mt-3">
-              <li>Per-key monthly budgets in SQLite; fail open or reject at the cap</li>
+              <li>Per-key monthly budgets, persisted in SQLite when configured; fail open or reject at the cap</li>
               <li>Per-key rate limits</li>
-              <li>Hashed keys, so the config holds no plaintext</li>
+              <li>Optional hashed keys, so the config needn't hold plaintext</li>
               <li>A process-wide spend cap on every LLM call</li>
               <li>Each key bound to one route and its models</li>
-              <li>Self-hosting with Docker</li>
+              <li>Self-hosting with the included Dockerfile</li>
             </ul>
           </div>
           <div>
