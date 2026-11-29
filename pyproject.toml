@@ -67,6 +67,10 @@ agentfold = "agentfold.cli:main"
 # Single source of truth: agentfold/__init__.py __version__
 path = "agentfold/__init__.py"
 
+# Allowlist: the source package must never pick up local notes or env files.
+[tool.hatch.build.targets.sdist]
+only-include = ["agentfold", "examples", "README.md", "LICENSE", "pyproject.toml"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["agentfold"]
 

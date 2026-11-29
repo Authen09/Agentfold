@@ -5,7 +5,9 @@ __pycache__
 runs/
 dist/
 *.db
-.env
+**/.env*
+**/*.pem
+**/*.key
 .pytest_cache
 .mypy_cache
 .ruff_cache

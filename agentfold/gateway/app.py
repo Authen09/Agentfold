@@ -36,12 +36,13 @@ from agentfold.gateway.ratelimit import RateLimiter
 from agentfold.gateway.route_call import BudgetRejected, route_call
 from agentfold.gateway.stream import sse_stream
 from agentfold.gateway.translate import (
+    extract_params,
     extract_tool_choice,
     extract_tools,
     internal_to_openai,
     openai_to_internal,
 )
-from agentfold.llm.types import BudgetExceeded
+from agentfold.llm.types import BudgetExceeded, UnsupportedRequest
 from agentfold.route.verifier import (
     Verdict,
     Verifier,
@@ -238,6 +239,7 @@ def create_app(
 
         try:
             system, messages, has_tools, alias, stream = openai_to_internal(body)
+            params = extract_params(body)
         except (ValueError, TypeError, AttributeError) as exc:
             return fail(str(exc), 400, "invalid_request_error")
         if not messages:
@@ -293,11 +295,16 @@ def create_app(
                 agreement=agreement,
                 monitor=monitor,
                 on_event=_event_logger(suffix),
+                params=params,
             )
         except BudgetRejected as exc:
             logger.warning("gateway reject key=…%s reason=budget-cap", suffix)
             return fail(str(exc), 402, "budget_exceeded")
-        except BudgetExceeded:
+        except UnsupportedRequest as exc:
+            store.add(key, getattr(exc, "partial_cost_usd", 0.0))
+            return fail(str(exc), 400, "invalid_request_error")
+        except BudgetExceeded as exc:
+            store.add(key, getattr(exc, "partial_cost_usd", 0.0))
             # The global spend backstop (AGENTFOLD_MAX_USD) tripped. Never a raw
             # 500: return a clean, retryable error without leaking spend figures.
             logger.error("gateway 503 key=…%s reason=global-backstop", suffix)
@@ -311,6 +318,7 @@ def create_app(
             # unsupported tool_choice) -> surface that status, not a 502, so they
             # can fix it. Everything else is a 502. Full detail is logged
             # server-side; the caller never sees internal text.
+            store.add(key, getattr(exc, "partial_cost_usd", 0.0))
             status = getattr(exc, "status_code", None)
             if isinstance(status, int) and 400 <= status < 500:
                 logger.warning("gateway %d key=…%s upstream rejected request", status, suffix)
@@ -331,6 +339,8 @@ def create_app(
             "x-agentfold-escalated": "true" if result.escalated else "false",
             "x-agentfold-mode": result.mode,
         }
+        if result.response.ignored_params:
+            headers["x-agentfold-ignored"] = ",".join(result.response.ignored_params)
         if result.mode == "shadow" and result.would_be_saving_usd is not None:
             headers["x-agentfold-would-tier"] = result.would_be_tier or ""
             headers["x-agentfold-would-save-usd"] = f"{result.would_be_saving_usd:.8f}"

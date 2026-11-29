@@ -55,19 +55,23 @@ def load_config(path: str | Path) -> GatewayConfig:
     return GatewayConfig.from_dict(data)
 
 
+# Output cap when the client sends no max_tokens.
+DEFAULT_MAX_TOKENS = 4096
+
+
 def _build_provider(name: str) -> Any:
     if name == "anthropic":
         from agentfold.llm.anthropic import AnthropicProvider
 
-        return AnthropicProvider()
+        return AnthropicProvider(max_tokens=DEFAULT_MAX_TOKENS)
     if name == "openai":
         from agentfold.llm.openai import OpenAIProvider
 
-        return OpenAIProvider()
+        return OpenAIProvider(max_tokens=DEFAULT_MAX_TOKENS)
     if name == "gemini":
         from agentfold.llm.gemini import GeminiProvider
 
-        return GeminiProvider()
+        return GeminiProvider(max_tokens=DEFAULT_MAX_TOKENS)
     raise ValueError(f"unknown provider {name!r} (known: anthropic, openai, gemini)")
 
 

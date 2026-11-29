@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .types import LLMResponse, Message, Usage
+from .types import LLMResponse, Message, UnsupportedRequest, Usage
 
 # OpenAI stop-reason -> OpenAI finish_reason (Anthropic uses different names).
 _FINISH = {
@@ -232,10 +232,21 @@ class AnthropicProvider:
         stop_sequences: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
         tool_choice: Any = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse:
+        if response_format is not None and response_format.get("type") != "text":
+            raise UnsupportedRequest(
+                f"response_format {response_format.get('type')!r} is not supported "
+                "for Anthropic models"
+            )
+        # Current Claude models reject non-default sampling settings with a 400,
+        # so temperature is not sent; the response says it was ignored.
+        ignored = ["temperature"] if temperature not in (None, 1, 1.0) else []
         kwargs: dict[str, Any] = {
             "model": model,
-            "max_tokens": self.max_tokens,
+            "max_tokens": max_tokens or self.max_tokens,
             # Translate OpenAI-shaped turns (incl. tool_calls / tool results) to
             # Anthropic blocks; plain text turns pass through unchanged.
             "messages": _to_anthropic_messages(messages),
@@ -278,4 +289,5 @@ class AnthropicProvider:
         return LLMResponse(
             text=text, model=model, usage=usage, raw=resp,
             tool_calls=tool_calls or None, finish_reason=finish_reason,
+            ignored_params=ignored or None,
         )

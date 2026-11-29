@@ -288,6 +288,27 @@ def structural_issues(builder: Any) -> list[tuple[str, str, str]]:
                 )
             )
 
+    for src, named in branches.items():
+        if src == _START:
+            continue
+        if src in plain_out:
+            issues.append(
+                (
+                    "fan_out",
+                    "structure",
+                    f"node {src!r} has both a plain edge to {sorted(plain_out[src])} and a "
+                    "conditional edge; LangGraph runs them in parallel, which is a non-goal",
+                )
+            )
+        if any(_router_fn(b) is None for b in named.values()):
+            issues.append(
+                (
+                    "async_router",
+                    "ii_routing",
+                    f"node {src!r} has an async router; only synchronous routers are supported",
+                )
+            )
+
     return issues
 
 
@@ -418,6 +439,12 @@ def import_graph(app: Any, *, trace_inputs: list[Any] | None = None) -> Workflow
         wf.meta["router_pathmap"] = pathmap
     if implicit_finish:
         wf.meta["implicit_finish"] = implicit_finish
+    interrupts = sorted(
+        set(getattr(app, "interrupt_before_nodes", None) or [])
+        | set(getattr(app, "interrupt_after_nodes", None) or [])
+    )
+    if interrupts:
+        wf.meta["interrupt_nodes"] = interrupts
     if trace is not None and trace.errors:
         wf.meta["trace_errors"] = trace.errors
     wf.validate()

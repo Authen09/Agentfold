@@ -29,8 +29,14 @@ def _flatten_content(content: Any) -> str:
         parts: list[str] = []
         for block in content:
             if isinstance(block, dict):
-                if block.get("type", "text") == "text" and block.get("text"):
-                    parts.append(str(block["text"]))
+                kind = block.get("type", "text")
+                if kind not in ("text", "refusal"):
+                    # Refuse rather than answer without seeing what was sent.
+                    raise ValueError(
+                        f"unsupported content part type {kind!r}: this gateway handles text only"
+                    )
+                if block.get(kind):
+                    parts.append(str(block[kind]))
             elif block is not None:
                 parts.append(str(block))
         return "\n".join(parts)
@@ -95,6 +101,39 @@ def openai_to_internal(
     alias = str(body.get("model", ""))
     stream = bool(body.get("stream", False))
     return system, turns, has_tools, alias, stream
+
+
+def extract_params(body: dict[str, Any]) -> dict[str, Any]:
+    """The request's generation settings, validated, as ``client.call`` kwargs.
+
+    Only settings the client actually sent are returned. Raises ``ValueError``
+    on a malformed value.
+    """
+    params: dict[str, Any] = {}
+    max_tokens = body.get("max_completion_tokens", body.get("max_tokens"))
+    if max_tokens is not None:
+        if type(max_tokens) is not int or max_tokens <= 0:
+            raise ValueError("'max_tokens' must be a positive integer")
+        params["max_tokens"] = max_tokens
+    temperature = body.get("temperature")
+    if temperature is not None:
+        if type(temperature) not in (int, float) or not 0 <= temperature <= 2:
+            raise ValueError("'temperature' must be a number from 0 to 2")
+        params["temperature"] = temperature
+    stop = body.get("stop")
+    if stop is not None:
+        seqs = [stop] if isinstance(stop, str) else stop
+        if not isinstance(seqs, list) or not all(isinstance(s, str) for s in seqs):
+            raise ValueError("'stop' must be a string or a list of strings")
+        if seqs:
+            params["stop_sequences"] = seqs
+    response_format = body.get("response_format")
+    if response_format is not None:
+        if not isinstance(response_format, dict) or not response_format.get("type"):
+            raise ValueError("'response_format' must be an object with a 'type'")
+        if response_format["type"] != "text":
+            params["response_format"] = response_format
+    return params
 
 
 def extract_tools(body: dict[str, Any]) -> list[dict[str, Any]] | None:

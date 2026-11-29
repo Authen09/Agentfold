@@ -61,6 +61,9 @@ class OpenAIProvider:
         stop_sequences: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
         tool_choice: Any = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse:
         wire: list[dict[str, Any]] = []
         if system is not None:
@@ -71,8 +74,12 @@ class OpenAIProvider:
         kwargs: dict[str, Any] = {
             "model": model,
             "messages": wire,
-            "max_tokens": self.max_tokens,
+            "max_tokens": max_tokens or self.max_tokens,
         }
+        if temperature is not None:
+            kwargs["temperature"] = temperature
+        if response_format is not None:
+            kwargs["response_format"] = response_format
         if stop_sequences:
             seqs = [s for s in stop_sequences if s]
             if seqs:

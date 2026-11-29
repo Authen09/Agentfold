@@ -108,6 +108,16 @@ gw.example.com {
 | `GATEWAY_EVENTS_MAX_BYTES` | rotate the events log at this size (0 = never) |
 | `GATEWAY_HOST` / `GATEWAY_PORT` | bind address |
 
+Request behavior:
+
+- `max_tokens` / `max_completion_tokens`, `stop`, `temperature` and `response_format`
+  are forwarded. Without `max_tokens`, answers are capped at 4096 tokens.
+- Claude models do not take a non-default `temperature`; it is not sent, and the
+  response carries `x-agentfold-ignored: temperature`. A `response_format` other than
+  `text` is refused (400) by Claude models.
+- Text only: image, audio and file content parts are refused with a 400.
+- `monthly_cap_usd` applies per calendar month (UTC).
+
 Per-key config knobs: `mode` (shadow|active), `monthly_cap_usd` + `on_cap`
 (fail_open|reject), `rpm` (rate limit, 0 = unlimited), `min_agreement` +
 `monitor_sample` (active quality floor), `stream_passthrough`.

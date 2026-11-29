@@ -29,6 +29,12 @@ class BudgetExceeded(RuntimeError):
         super().__init__(msg)
 
 
+class UnsupportedRequest(ValueError):
+    """The request asks for something the chosen provider cannot honor."""
+
+    status_code = 400
+
+
 @dataclass
 class Usage:
     """Token accounting for a single LLM call.
@@ -84,6 +90,8 @@ class LLMResponse:
     raw: Any = field(default=None, repr=False)
     tool_calls: list[dict[str, Any]] | None = None
     finish_reason: str | None = None
+    # Request settings the provider could not apply (e.g. "temperature").
+    ignored_params: list[str] | None = None
 
 
 class Provider(Protocol):
@@ -103,4 +111,7 @@ class Provider(Protocol):
         stop_sequences: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
         tool_choice: Any = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse: ...

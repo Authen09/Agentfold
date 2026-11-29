@@ -75,6 +75,9 @@ class BudgetedClient:
         stop_sequences: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
         tool_choice: Any = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse:
         # Pre-call gate: never START a call once we've hit the cap.
         if self.spent_usd >= self.max_usd:
@@ -90,6 +93,12 @@ class BudgetedClient:
             extra["tools"] = tools
         if tool_choice is not None:
             extra["tool_choice"] = tool_choice
+        if max_tokens is not None:
+            extra["max_tokens"] = max_tokens
+        if temperature is not None:
+            extra["temperature"] = temperature
+        if response_format is not None:
+            extra["response_format"] = response_format
         resp = self.provider.complete(
             model=model, system=system, messages=messages, cache=cache, **extra
         )

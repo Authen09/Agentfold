@@ -25,6 +25,13 @@ AGREEMENT_MODES = {"off", "heuristic", "llm"}
 DEFAULT_PROVIDER = "anthropic"
 
 
+def _redact(key: str) -> str:
+    """A recognizable but safe stand-in for an API key in error messages."""
+    if key.startswith("sha256:"):
+        return key[:15] + "..."
+    return "..." + key[-4:] if len(key) >= 12 else "<redacted>"
+
+
 def _split_provider(value: str) -> tuple[str, str]:
     """``anthropic/claude-haiku-5-5`` -> ("anthropic", "claude-haiku-5-5").
 
@@ -174,40 +181,42 @@ class GatewayConfig:
             route = k.get("route", "")
             if route not in routes:
                 raise ValueError(
-                    f"key {key!r} references unknown route {route!r} "
+                    f"key {_redact(key)} references unknown route {route!r} "
                     f"(defined routes: {sorted(routes)})"
                 )
             mode = k.get("mode", "active")
             if mode not in {"active", "shadow"}:
-                raise ValueError(f"key {key!r}: mode must be 'active' or 'shadow', got {mode!r}")
+                raise ValueError(
+                    f"key {_redact(key)}: mode must be 'active' or 'shadow', got {mode!r}"
+                )
             on_cap = k.get("on_cap", "fail_open")
             if on_cap not in {"fail_open", "reject"}:
                 raise ValueError(
-                    f"key {key!r}: on_cap must be 'fail_open' or 'reject', got {on_cap!r}"
+                    f"key {_redact(key)}: on_cap must be 'fail_open' or 'reject', got {on_cap!r}"
                 )
             min_agreement = k.get("min_agreement")
             if min_agreement is not None and not 0.0 <= float(min_agreement) <= 1.0:
-                raise ValueError(f"key {key!r}: min_agreement must be in [0, 1]")
+                raise ValueError(f"key {_redact(key)}: min_agreement must be in [0, 1]")
             monitor_sample = float(k.get("monitor_sample", 0.1))
             if not 0.0 <= monitor_sample <= 1.0:
-                raise ValueError(f"key {key!r}: monitor_sample must be in [0, 1]")
+                raise ValueError(f"key {_redact(key)}: monitor_sample must be in [0, 1]")
             # A quality floor is useless unless its route measures agreement AND the
             # key samples some traffic — refuse the silent no-op.
             if min_agreement is not None:
                 if mode != "active":
                     raise ValueError(
-                        f"key {key!r}: min_agreement only applies to active-mode keys "
+                        f"key {_redact(key)}: min_agreement only applies to active-mode keys "
                         "(a shadow key already measures agreement; there is nothing to "
                         "auto-tighten)"
                     )
                 if routes[route].agreement == "off":
                     raise ValueError(
-                        f"key {key!r} sets min_agreement but route {route!r} has "
+                        f"key {_redact(key)} sets min_agreement but route {route!r} has "
                         "agreement='off'; a floor needs an agreement judge (heuristic/llm)"
                     )
                 if monitor_sample <= 0.0:
                     raise ValueError(
-                        f"key {key!r} sets min_agreement but monitor_sample is 0; "
+                        f"key {_redact(key)} sets min_agreement but monitor_sample is 0; "
                         "the floor can never observe agreement"
                     )
             keys[key] = KeyConfig(

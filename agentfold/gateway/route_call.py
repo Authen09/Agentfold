@@ -12,7 +12,9 @@ Design (docs/gateway_design.md §2-3, §6):
   - active mode          -> run cheap, verify; escalate to full only if unsure;
   - shadow mode          -> ALWAYS return full (quality never at risk), but still
                             run cheap+verify and record the would-be tier/cost/saving;
-  - verifier error       -> fail-open (escalate to full), never drop the request.
+  - verifier error       -> fail-open (escalate to full), never drop the request;
+  - cheap call error     -> serve full;
+  - judge error          -> the request is served, agreement is not recorded.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agentfold.llm.pricing import cost_usd
-from agentfold.llm.types import LLMResponse, Message
+from agentfold.llm.types import BudgetExceeded, LLMResponse, Message
 from agentfold.route.verifier import Verifier
 
 # An observability hook fired at each decision point: (kind, info).
@@ -75,6 +77,7 @@ def _call(
     tools: list[dict[str, Any]] | None = None,
     tool_choice: Any = None,
     cache: bool = False,
+    params: dict[str, Any] | None = None,
 ) -> tuple[LLMResponse, float]:
     """One metered call; returns (response, this call's USD cost).
 
@@ -86,7 +89,7 @@ def _call(
     """
     resp = client.call(
         model=model, system=system, messages=messages, label=label,
-        tools=tools, tool_choice=tool_choice, cache=cache,
+        tools=tools, tool_choice=tool_choice, cache=cache, **(params or {}),
     )
     cost = cost_usd(model, resp.usage, getattr(client, "prices", None))
     return resp, cost
@@ -113,6 +116,7 @@ def route_call(
     agreement: Any = None,
     monitor: bool = False,
     on_event: EventHook | None = None,
+    params: dict[str, Any] | None = None,
 ) -> RouteCallResult:
     q = question if question is not None else _last_user(messages)
 
@@ -128,7 +132,7 @@ def route_call(
         # Full model, no routing. Tools are forwarded so the model can call them.
         resp, cost = _call(
             client, full_model, system, messages, "gateway:full",
-            pass_tools, pass_choice, cache,
+            pass_tools, pass_choice, cache, params,
         )
         shadow = mode == "shadow"
         emit("passthrough", {"reason": reason, "tier": "full", "cost_usd": cost})
@@ -160,10 +164,38 @@ def route_call(
     if budget_exhausted:
         return _passthrough("budget-fail-open", None)
 
-    # 4. Cascade: run cheap, then verify it.
-    cheap_resp, cheap_cost = _call(
-        client, cheap_model, system, messages, "gateway:cheap", cache=cache
-    )
+    # 5. Cascade: run cheap, then verify it.
+    try:
+        cheap_resp, cheap_cost = _call(
+            client, cheap_model, system, messages, "gateway:cheap", cache=cache, params=params
+        )
+    except BudgetExceeded:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the full model can still answer
+        emit("fail_open", {"reason": f"cheap-error:{type(exc).__name__}"})
+        return _passthrough(f"cheap-error:{type(exc).__name__}", None)
+
+    def run_full(spent: float) -> tuple[LLMResponse, float]:
+        try:
+            return _call(
+                client, full_model, system, messages, "gateway:full",
+                cache=cache, params=params,
+            )
+        except Exception as exc:
+            # Let the caller bill what was already spent on this request.
+            exc.partial_cost_usd = spent  # type: ignore[attr-defined]
+            raise
+
+    def judge(full_text: str) -> tuple[bool | None, float]:
+        if agreement is None:
+            return None, 0.0
+        try:
+            outcome = agreement(q, cheap_resp.text, full_text)
+        except Exception as exc:  # noqa: BLE001 - a measurement must not lose the answer
+            emit("fail_open", {"reason": f"judge-error:{type(exc).__name__}"})
+            return None, 0.0
+        return bool(outcome.agree), float(getattr(outcome, "cost_usd", 0.0) or 0.0)
+
     errored = False
     try:
         verdict = verifier(q, cheap_resp.text)
@@ -176,25 +208,24 @@ def route_call(
         verify_cost = 0.0
         vreason = f"verifier-error:{type(exc).__name__}"
 
+    # A cheap answer cut off by OUR default cap is incomplete; don't accept it.
+    if cheap_resp.finish_reason == "length" and not (params or {}).get("max_tokens"):
+        confident, vreason = False, "truncated"
+
     would_escalate = not confident
     would_be_tier = "full" if would_escalate else "cheap"
 
     # 5a. Shadow mode: always return full, but record what the cascade would do.
     if mode == "shadow":
-        full_resp, full_cost = _call(
-            client, full_model, system, messages, "gateway:full", cache=cache
-        )
+        full_resp, full_cost = run_full(cheap_cost + verify_cost)
         total = cheap_cost + verify_cost + full_cost
         would_be_cost = cheap_cost + verify_cost + (full_cost if would_escalate else 0.0)
         saving = full_cost - would_be_cost
         # QUALITY signal: with both answers in hand, judge whether routing to cheap
         # would have matched full. The judge's cost (if any) is shadow overhead ->
         # added to actual spend, not to the would-be (active) projection.
-        agree: bool | None = None
-        if agreement is not None:
-            verdict = agreement(q, cheap_resp.text, full_resp.text)
-            agree = bool(verdict.agree)
-            total += float(getattr(verdict, "cost_usd", 0.0) or 0.0)
+        agree, agree_cost = judge(full_resp.text)
+        total += agree_cost
         emit(
             "shadow",
             {"would_be_tier": would_be_tier, "would_be_saving_usd": saving, "agree": agree},
@@ -221,13 +252,23 @@ def route_call(
             reason=f"accepted:{vreason}", cost_usd=cheap_cost + verify_cost,
         )
 
-    full_resp, full_cost = _call(client, full_model, system, messages, "gateway:full", cache=cache)
     monitored_agree: bool | None = None
     judge_cost = 0.0
-    if monitor and agreement is not None:
-        verdict = agreement(q, cheap_resp.text, full_resp.text)
-        monitored_agree = bool(verdict.agree)
-        judge_cost = float(getattr(verdict, "cost_usd", 0.0) or 0.0)
+    try:
+        full_resp, full_cost = run_full(cheap_cost + verify_cost)
+    except BudgetExceeded:
+        raise
+    except Exception:
+        if not confident:
+            raise
+        # Only the monitoring comparison failed; the accepted answer is fine.
+        emit("fail_open", {"reason": "monitor-full-error"})
+        return RouteCallResult(
+            response=cheap_resp, tier="cheap", escalated=False, mode="active",
+            reason=f"monitor-error:{vreason}", cost_usd=cheap_cost + verify_cost,
+        )
+    if monitor:
+        monitored_agree, judge_cost = judge(full_resp.text)
     cost = cheap_cost + verify_cost + full_cost + judge_cost
 
     if confident:

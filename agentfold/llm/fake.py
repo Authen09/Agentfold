@@ -68,6 +68,9 @@ class FakeLLM:
         stop_sequences: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
         tool_choice: Any = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse:
         self.calls += 1
         if not messages:

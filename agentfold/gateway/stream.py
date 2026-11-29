@@ -12,6 +12,7 @@ event loop.
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from collections.abc import Iterator
@@ -25,20 +26,17 @@ def _event(obj: dict[str, Any]) -> str:
 def _content_pieces(text: str, max_len: int = 48) -> list[str]:
     """Split text into a few delta pieces so the response is a real chunk stream.
 
-    Splits on whitespace boundaries into <= ``max_len`` chunks; falls back to the
-    whole string for short text. Reassembling the pieces yields the original text.
+    Breaks after whitespace into chunks of about ``max_len`` characters. Every
+    character is kept, so joining the pieces yields the original text exactly.
     """
-    if len(text) <= max_len:
-        return [text] if text else []
     pieces: list[str] = []
     buf = ""
-    for word in text.split(" "):
-        add = word if not buf else " " + word
-        if len(buf) + len(add) > max_len and buf:
+    for token in re.findall(r"\s*\S+\s*|\s+", text):
+        if buf and len(buf) + len(token) > max_len:
             pieces.append(buf)
-            buf = word
+            buf = token
         else:
-            buf += add
+            buf += token
     if buf:
         pieces.append(buf)
     return pieces

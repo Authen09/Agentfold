@@ -36,6 +36,12 @@ def compile(
     growing cached conversation.
     """
     workflow.validate()
+    interrupts = workflow.meta.get("interrupt_nodes")
+    if interrupts:
+        raise ValueError(
+            f"cannot compile: the graph pauses for human approval at {interrupts}, "
+            "and the compiled runner would skip that step"
+        )
     fb = set(fallback_nodes or ())
     unknown = fb - set(workflow.nodes)
     if unknown:
@@ -76,7 +82,11 @@ def compile_from_analysis(
     **kwargs: Any,
 ) -> SingleAgentRunner:
     """Compile using an :class:`AnalysisReport`, falling back on its implicated
-    nodes. Raises if the report has no importable workflow (a hard blocker)."""
+    nodes. Raises if the report has no importable workflow, or the graph has a
+    human-in-the-loop step (running it as a fallback would not pause)."""
+    human = [f for f in report.findings if f.code in ("human_in_loop", "dynamic_interrupt")]
+    if human:
+        raise ValueError(f"cannot compile: human-in-the-loop step: {human[0].message}")
     if report.workflow is None:
         raise ValueError(
             "cannot compile: the graph is not importable "

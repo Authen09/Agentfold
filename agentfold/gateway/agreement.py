@@ -6,9 +6,8 @@ have matched the full model — measured on the tenant's own traffic. That is wh
 makes a saving trustworthy enough to flip from shadow to active.
 
 Two judges, same signature ``(query, cheap_answer, full_answer) -> AgreementVerdict``:
-  * heuristic — free, no LLM. Normalized exact / containment / final-number match.
-    A CONSERVATIVE lower bound: it under-counts agreement on free-form text (strict),
-    so it never overstates quality.
+  * heuristic — free, no LLM. Normalized exact / final-number / whole-word match.
+    Strict on free-form text, but still a text heuristic, not proof of equivalence.
   * llm — a small YES/NO equivalence call (metered). More accurate on free-form.
 """
 
@@ -39,13 +38,29 @@ def _norm(s: str) -> str:
     return s.strip(".,!?;:\"'()[]{} ")
 
 
-def _final_number(s: str) -> str | None:
+def _final_number(s: str) -> float | None:
     nums = re.findall(r"-?\d+(?:\.\d+)?", s.replace(",", ""))
-    return nums[-1] if nums else None
+    return float(nums[-1]) if nums else None
+
+
+_NEGATION = re.compile(r"\b(?:no|not|never|cannot)\b|n't\b")
+_BARE_ANSWERS = {"yes", "no", "true", "false"}
+
+
+def _contains(short: str, long: str) -> bool:
+    """Does ``long`` state ``short``, as whole words and without negating it?"""
+    if not re.search(rf"(?<!\w){re.escape(short)}(?!\w)", long):
+        return False
+    if _NEGATION.search(long) and not _NEGATION.search(short):
+        return False
+    # A bare yes/no or one or two characters only counts as the opening answer.
+    if short in _BARE_ANSWERS or len(short) < 3:
+        return long.startswith(short)
+    return True
 
 
 def make_heuristic_agreement() -> Agreement:
-    """Free agreement check: normalized exact / containment / final-number match."""
+    """Free agreement check: normalized exact / final-number / whole-word match."""
 
     def judge(query: str, cheap: str, full: str) -> AgreementVerdict:
         c, f = _norm(cheap), _norm(full)
@@ -53,11 +68,14 @@ def make_heuristic_agreement() -> Agreement:
             return AgreementVerdict(False, "empty")
         if c == f:
             return AgreementVerdict(True, "exact")
-        if c in f or f in c:
-            return AgreementVerdict(True, "contains")
         cn, fn = _final_number(cheap), _final_number(full)
-        if cn is not None and cn == fn:
-            return AgreementVerdict(True, "numeric")
+        if cn is not None and fn is not None:
+            # Two numeric answers are decided by the numbers alone.
+            same = cn == fn
+            return AgreementVerdict(same, "numeric" if same else "differ")
+        short, long = sorted((c, f), key=len)
+        if _contains(short, long):
+            return AgreementVerdict(True, "contains")
         return AgreementVerdict(False, "differ")
 
     return judge

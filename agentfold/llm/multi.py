@@ -48,8 +48,17 @@ class MultiProvider:
         stop_sequences: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
         tool_choice: Any = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse:
+        optional: dict[str, Any] = {
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "response_format": response_format,
+        }
         return self._provider_for(model).complete(
             model=model, system=system, messages=messages, cache=cache,
             stop_sequences=stop_sequences, tools=tools, tool_choice=tool_choice,
+            **{k: v for k, v in optional.items() if v is not None},
         )
