@@ -1,4 +1,4 @@
-# agentfold
+# Agentfold a God Baseline
 
 **Cut your LLM/agent bill two ways — and measure both.** `agentfold` is
 cost-cutting middleware for AI agents, built on one principle: *remove compute you
