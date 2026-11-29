@@ -28,9 +28,9 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/agentfold/agentfold"
-Repository = "https://github.com/agentfold/agentfold"
-Issues = "https://github.com/agentfold/agentfold/issues"
+Homepage = "https://github.com/Authen09/agentfold"
+Repository = "https://github.com/Authen09/agentfold"
+Issues = "https://github.com/Authen09/agentfold/issues"
 
 [project.optional-dependencies]
 # Importers / providers are optional so `analyze` stays lightweight.
