@@ -275,7 +275,7 @@ def _pre_blocks(page: Path) -> list[str]:
 @pytest.mark.parametrize("page", pages(), ids=lambda p: p.name)
 def test_code_samples_come_from_repo_docs(page: Path) -> None:
     corpus = "\n".join(p.read_text(encoding="utf-8") for p in CODE_SOURCES)
-    corpus_lines = {re.sub(r"\s+", " ", l).strip() for l in corpus.splitlines()}
+    corpus_lines = {re.sub(r"\s+", " ", line).strip() for line in corpus.splitlines()}
     invented = []
     for block in _pre_blocks(page):
         for line in block.splitlines():
@@ -334,7 +334,7 @@ def test_homepage_sections_follow_the_brief_in_order() -> None:
     root = dom(INDEX)
     sections = [n for n in root.walk() if n.tag == "section" and n.attrs.get("id")]
     assert [s.attrs["id"] for s in sections] == [sid for sid, _ in HOMEPAGE_SECTIONS]
-    for section, (sid, headline) in zip(sections, HOMEPAGE_SECTIONS):
+    for section, (sid, headline) in zip(sections, HOMEPAGE_SECTIONS, strict=True):
         heading = next(n for n in section.walk() if n.tag in ("h1", "h2"))
         assert heading.text().replace("’", "'") == headline, sid
 

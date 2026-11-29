@@ -61,7 +61,7 @@ def test_one_h1_and_no_skipped_heading_levels(page: Path) -> None:
     levels = [int(n) for n in re.findall(r"<h([1-6])\b", html(page))]
     assert levels.count(1) == 1, "exactly one h1"
     assert levels[0] == 1, "the h1 comes first"
-    for before, after in zip(levels, levels[1:]):
+    for before, after in zip(levels, levels[1:], strict=False):
         assert after <= before + 1, f"heading jumps from h{before} to h{after}"
 
 
