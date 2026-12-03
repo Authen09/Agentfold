@@ -154,6 +154,19 @@ On Windows the script is `.venv\Scripts\agentfold-mcp.exe`.
 In every config below, replace `/abs/path/to/your-project` and use **absolute
 paths**: desktop apps don't start in your project folder.
 
+**Or let the server write the config for you.** From your project folder, run the
+server from the project's environment with `--print-config` and the client name
+(`claude-code`, `claude-desktop`, `cursor`, `vscode`, `devin` or `generic`):
+
+```bash
+.venv/bin/agentfold-mcp --print-config claude-desktop
+```
+
+It prints a ready-to-paste config with this environment's absolute paths filled
+in, says where the config goes, and warns if `mcp` or LangGraph is missing from the
+environment. Safety flags you add (`--allow`, `--allow-trace`, `--timeout`,
+`--runs-dir`) are carried into the config.
+
 ### Claude Code
 
 ```bash

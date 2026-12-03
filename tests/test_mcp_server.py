@@ -852,3 +852,173 @@ def test_readme_mcp_section_matches_the_server(project: Path) -> None:
     listed = _run(mcp_server.build_server(project), lambda c: c.list_tools())
     assert table == {t.name for t in listed.tools}
     assert mcp_server.PHASE1_URI in section
+
+
+# --- cancellation: a call that ends early must stop its worker -----------------------
+
+_SLOW_GRAPH = """
+import time
+HB = {hb!r}
+for _ in range(600):
+    with open(HB, "w") as fh:
+        fh.write(str(time.time()))
+    time.sleep(0.1)
+"""
+
+
+def _slow_module(project: Path) -> tuple[str, Path]:
+    hb = project / f"hb_{uuid.uuid4().hex[:6]}.txt"
+    name = _write_module(project, f"slow_{uuid.uuid4().hex[:6]}", _SLOW_GRAPH.format(hb=str(hb)))
+    return name, hb
+
+
+async def _wait_for_heartbeat(hb: Path, seconds: float = 20.0) -> None:
+    import time
+
+    deadline = time.monotonic() + seconds
+    while not hb.exists():
+        assert time.monotonic() < deadline, "the worker never started"
+        await asyncio.sleep(0.1)
+
+
+@needs_mcp
+def test_cancelling_a_call_stops_the_worker(project: Path) -> None:
+    mod, hb = _slow_module(project)
+    server = mcp_server.build_server(project, timeout_s=60)
+
+    async def go(c: Any) -> Any:
+        call = asyncio.ensure_future(c.call_tool("analyze_workflow", {"spec": f"{mod}:graph"}))
+        await _wait_for_heartbeat(hb)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        await asyncio.sleep(0.5)
+        return await c.call_tool("list_examples", {})
+
+    after = _run(server, go)
+    assert not after.is_error, "the server keeps answering after a cancelled call"
+    assert _heartbeat_stopped(hb), "the cancelled call's worker is still running"
+
+
+@needs_mcp
+def test_closing_the_session_stops_the_worker(project: Path) -> None:
+    mod, hb = _slow_module(project)
+    server = mcp_server.build_server(project, timeout_s=60)
+
+    async def go(c: Any) -> None:
+        asyncio.ensure_future(c.call_tool("analyze_workflow", {"spec": f"{mod}:graph"}))
+        await _wait_for_heartbeat(hb)
+        # Leaving the Client context closes the session with the call still running.
+
+    _run(server, go)
+    assert _heartbeat_stopped(hb), "a worker outlived its session"
+
+
+@needs_mcp
+def test_stdio_client_timeout_stops_the_worker(project: Path) -> None:
+    """The exact case from the review: a real stdio client gives up on a slow call."""
+    from mcp import Client, StdioServerParameters
+
+    mod, hb = _slow_module(project)
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "agentfold.mcp_server", "--project-root", str(project), "--timeout", "60"],
+        cwd=str(project),
+    )
+
+    async def go() -> Any:
+        async with Client(params) as c:
+            with pytest.raises(Exception):  # noqa: B017 - the SDK's timeout error
+                await c.call_tool("analyze_workflow", {"spec": f"{mod}:graph"},
+                                  read_timeout_seconds=4)
+            await asyncio.sleep(0.5)
+            stopped = await asyncio.to_thread(_heartbeat_stopped, hb)
+            return stopped, await c.call_tool("list_examples", {})
+
+    stopped, after = asyncio.run(go())
+    assert not after.is_error
+    assert stopped, "the worker kept running after the client timed out"
+
+
+# --- --print-config: ready-to-paste client configs for THIS environment ---------------
+
+JSON_CLIENTS = ["claude-desktop", "cursor", "vscode", "devin", "generic"]
+
+
+def _printed(capsys: pytest.CaptureFixture[str], argv: list[str]) -> tuple[str, str]:
+    assert mcp_server.main(argv) == 0
+    captured = capsys.readouterr()
+    return captured.out, captured.err
+
+
+@pytest.mark.parametrize("client", JSON_CLIENTS)
+def test_print_config_json_clients(
+    client: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out, err = _printed(capsys, ["--print-config", client, "--project-root", str(tmp_path)])
+    entry = json.loads(out)["mcpServers"]["agentfold"]
+    assert Path(entry["command"]).is_absolute() and Path(entry["command"]).exists()
+    args = entry["args"]
+    assert args[args.index("--project-root") + 1] == str(tmp_path.resolve())
+    if client == "vscode":
+        assert entry["type"] == "stdio"
+    assert "ANTHROPIC_API_KEY" in err  # how to give paid runs a key, on stderr only
+    assert "ANTHROPIC_API_KEY" not in out
+
+
+def test_print_config_claude_code_is_a_runnable_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import shlex
+
+    out, _ = _printed(capsys, ["--print-config", "claude-code", "--project-root", str(tmp_path)])
+    words = shlex.split(out.strip())
+    assert words[:6] == ["claude", "mcp", "add", "--transport", "stdio", "agentfold"]
+    assert words[6] == "--"
+    assert Path(words[7]).exists()
+    assert words[words.index("--project-root") + 1] == str(tmp_path.resolve())
+
+
+def test_print_config_carries_the_safety_flags(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs = tmp_path / "logs"
+    out, _ = _printed(capsys, [
+        "--print-config", "generic", "--project-root", str(tmp_path), "--allow", "myapp.graphs",
+        "--allow-trace", "--timeout", "120", "--runs-dir", str(runs),
+    ])
+    args = json.loads(out)["mcpServers"]["agentfold"]["args"]
+    assert args[args.index("--allow") + 1] == "myapp.graphs"
+    assert "--allow-trace" in args
+    assert args[args.index("--timeout") + 1] == "120"
+    assert args[args.index("--runs-dir") + 1] == str(runs.resolve())
+
+
+def test_print_config_refuses_http_transport(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        mcp_server.main(["--print-config", "cursor", "--transport", "streamable-http"])
+    assert exc.value.code == 2
+    assert "--print-config writes configs for the stdio transport" in capsys.readouterr().err
+
+
+@needs_mcp
+def test_printed_config_actually_starts_a_working_server(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Launch the server exactly as the printed config says, like a client would."""
+    from mcp import Client, StdioServerParameters
+
+    out, _ = _printed(capsys, ["--print-config", "generic", "--project-root", str(project)])
+    entry = json.loads(out)["mcpServers"]["agentfold"]
+    params = StdioServerParameters(command=entry["command"], args=entry["args"])
+
+    async def go() -> tuple[set[str], Any]:
+        async with Client(params) as client:
+            tools = await client.list_tools()
+            res = await client.call_tool("analyze_workflow",
+                                         {"spec": f"{_pkg(project)}.graph:graph"})
+            return {t.name for t in tools.tools}, res
+
+    names, res = asyncio.run(go())
+    assert names == TOOLS
+    assert _data(res)["verdict"] == "compilable"

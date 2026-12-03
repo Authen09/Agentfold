@@ -755,8 +755,8 @@ def run_request(request: dict[str, Any]) -> dict[str, Any]:
 _POSIX = os.name == "posix"
 
 
-def _kill(proc: subprocess.Popen[bytes]) -> None:
-    """Stop the worker AND anything it started.
+def _kill(proc: Any) -> None:
+    """Stop the worker AND anything it started (``proc`` needs ``.pid``/``.kill()``).
 
     POSIX: the worker leads its own session, so killing the process group takes its
     children with it. Windows: ``taskkill /T`` kills the process tree; if taskkill
@@ -775,42 +775,28 @@ def _kill(proc: subprocess.Popen[bytes]) -> None:
         pass
     try:
         proc.kill()
-    except OSError:  # pragma: no cover - already gone
+    except (OSError, ProcessLookupError):  # pragma: no cover - already gone
         pass
 
 
-def run_in_worker(tool: str, settings: ServerSettings, kwargs: dict[str, Any]) -> dict[str, Any]:
-    """Run a graph tool in a fresh subprocess with ``settings.timeout_s``.
+def _worker_launch(
+    tool: str, settings: ServerSettings, kwargs: dict[str, Any]
+) -> tuple[list[str], dict[str, str], bytes]:
+    """The worker's command line, environment and request bytes.
 
-    A crash, ``sys.exit``, ``os._exit`` or hang in the user's code costs this one
-    call. ``-P`` keeps the working directory off ``sys.path`` (the worker adds the
-    project root itself, after its checks), and the worker sends its reply on a
-    private copy of stdout so prints from user code cannot corrupt it.
+    ``-P`` keeps the working directory off ``sys.path`` (the worker adds the project
+    root itself, after its checks).
     """
     pkg_parent = str(Path(agentfold.__file__).resolve().parent.parent)
     env = dict(os.environ)
     env["PYTHONPATH"] = pkg_parent + (os.pathsep + env["PYTHONPATH"]
                                       if env.get("PYTHONPATH") else "")
     request = json.dumps({"tool": tool, "settings": settings.to_dict(), "kwargs": kwargs})
-    proc = subprocess.Popen(
-        [sys.executable, "-P", "-m", "agentfold._mcp_worker"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        cwd=str(settings.project_root), env=env, start_new_session=_POSIX,
-    )
-    try:
-        out, err = proc.communicate(request.encode("utf-8"), timeout=settings.timeout_s)
-    except subprocess.TimeoutExpired:
-        _kill(proc)
-        try:  # a grandchild that escaped the kill could hold the pipes open
-            proc.communicate(timeout=5)
-        except subprocess.TimeoutExpired:  # pragma: no cover - defensive
-            for pipe in (proc.stdin, proc.stdout, proc.stderr):
-                if pipe is not None:
-                    pipe.close()
-        raise WorkerFailure(
-            f"{tool} timed out after {settings.timeout_s:g}s and was stopped; start "
-            "agentfold-mcp with a larger --timeout for long runs"
-        ) from None
+    return [sys.executable, "-P", "-m", "agentfold._mcp_worker"], env, request.encode("utf-8")
+
+
+def _worker_result(tool: str, returncode: int | None, out: bytes, err: bytes) -> dict[str, Any]:
+    """Turn the worker's reply (or its absence) into a result or a WorkerFailure."""
     if out.strip():
         try:
             reply = json.loads(out)
@@ -823,19 +809,75 @@ def run_in_worker(tool: str, settings: ServerSettings, kwargs: dict[str, Any]) -
     last = next((ln for ln in reversed(err.decode("utf-8", "replace").splitlines())
                  if ln.strip()), "")
     raise WorkerFailure(
-        f"the process running your graph exited with code {proc.returncode} before "
+        f"the process running your graph exited with code {returncode} before "
         f"{tool} returned a result" + (f" (last output: {last[:300]})" if last else "")
     )
 
 
-def dispatch(tool: str, settings: ServerSettings, kwargs: dict[str, Any]) -> dict[str, Any]:
-    """Validate cheaply in-process, then run bundled examples here and project
-    graphs in the worker subprocess."""
+async def run_in_worker(
+    tool: str, settings: ServerSettings, kwargs: dict[str, Any]
+) -> dict[str, Any]:
+    """Run a graph tool in a fresh subprocess with ``settings.timeout_s``.
+
+    A crash, ``sys.exit``, ``os._exit`` or hang in the user's code costs this one
+    call. The call is async, so when the client cancels it, times out, or closes
+    the session, the worker and everything it started are killed at once instead
+    of running on (and spending) until it finishes. The worker sends its reply on
+    a private copy of stdout, so prints from user code cannot corrupt it.
+    """
+    import anyio
+
+    cmd, env, request = _worker_launch(tool, settings, kwargs)
+    proc = await anyio.open_process(
+        cmd, cwd=str(settings.project_root), env=env, start_new_session=_POSIX,
+    )
+    out, err = bytearray(), bytearray()
+
+    async def drain(stream: Any, buf: bytearray) -> None:
+        async for chunk in stream:
+            buf.extend(chunk)
+
+    try:
+        with anyio.fail_after(settings.timeout_s):
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(drain, proc.stdout, out)
+                tg.start_soon(drain, proc.stderr, err)
+                try:
+                    assert proc.stdin is not None
+                    await proc.stdin.send(request)
+                    await proc.stdin.aclose()
+                except (anyio.BrokenResourceError, anyio.ClosedResourceError, OSError):
+                    pass  # the worker died early; its exit code tells the story
+            await proc.wait()
+    except TimeoutError:
+        raise WorkerFailure(
+            f"{tool} timed out after {settings.timeout_s:g}s and was stopped; start "
+            "agentfold-mcp with a larger --timeout for long runs"
+        ) from None
+    finally:
+        # Runs on success, timeout, error AND cancellation: never leave a worker behind.
+        with anyio.CancelScope(shield=True):
+            if proc.returncode is None:
+                _kill(proc)
+            with anyio.move_on_after(5):
+                await proc.aclose()
+    return _worker_result(tool, proc.returncode, bytes(out), bytes(err))
+
+
+async def dispatch(tool: str, settings: ServerSettings, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Validate cheaply in-process, then run bundled examples in a thread here and
+    project graphs in the worker subprocess."""
+    import functools
+
+    import anyio
+
     kind = classify_spec(kwargs["spec"], settings)[0]
     _validate(tool, settings, kind, kwargs)
     if kind == "bundled":
-        return GRAPH_TOOLS[tool](settings, **kwargs)
-    return run_in_worker(tool, settings, kwargs)
+        return await anyio.to_thread.run_sync(
+            functools.partial(GRAPH_TOOLS[tool], settings, **kwargs)
+        )
+    return await run_in_worker(tool, settings, kwargs)
 
 
 # --- the MCP server -----------------------------------------------------------
@@ -872,20 +914,28 @@ def build_server(
         )
     server = MCPServer("agentfold", instructions=instructions, version=agentfold.__version__)
 
+    def tool_error(e: BaseException, what: str) -> Exception:
+        if isinstance(e, (SpecRefused, WorkerFailure)):
+            return ToolError(str(e))
+        if isinstance(e, BudgetExceeded):
+            return ToolError(f"budget exceeded during {what}: {e}")
+        if isinstance(e, SystemExit):
+            return ToolError(f"{what} failed: sys.exit({e.code!r}) was called")
+        return ToolError(f"{what} failed: {type(e).__name__}: {e}")
+
     def guard(fn: Callable[[], dict[str, Any]], what: str) -> dict[str, Any]:
         try:
             return fn()
-        except (SpecRefused, WorkerFailure) as e:
-            raise ToolError(str(e)) from e
-        except BudgetExceeded as e:
-            raise ToolError(f"budget exceeded during {what}: {e}") from e
-        except SystemExit as e:
-            raise ToolError(f"{what} failed: sys.exit({e.code!r}) was called") from e
-        except Exception as e:  # noqa: BLE001 - always tell the client why
-            raise ToolError(f"{what} failed: {type(e).__name__}: {e}") from e
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - always tell the client why
+            raise tool_error(e, what) from e
 
-    def graph_tool(tool: str, **kwargs: Any) -> dict[str, Any]:
-        return guard(lambda: dispatch(tool, settings, kwargs), tool)
+    async def graph_tool(tool: str, **kwargs: Any) -> dict[str, Any]:
+        # Cancellation (a BaseException) is deliberately NOT caught: it must reach
+        # run_in_worker so the worker is killed.
+        try:
+            return await dispatch(tool, settings, kwargs)
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - always tell the client why
+            raise tool_error(e, tool) from e
 
     # Loading a graph imports (and, with trace_inputs, runs) the user's code, so the
     # graph tools are NOT read-only, whatever the analysis itself does.
@@ -908,7 +958,7 @@ def build_server(
     Metric = Annotated[str, Field(description="Quality metric: 'exact', 'contains' or 'none'.")]
 
     @server.tool(annotations=runs_code)
-    def analyze_workflow(
+    async def analyze_workflow(
         spec: Spec,
         trace_inputs: Annotated[list[Any] | None, Field(
             description="Optional inputs to trace, to resolve dynamic router targets. "
@@ -927,11 +977,11 @@ def build_server(
         cost estimate only when a measurement is supplied (savings are never estimated
         without data). Loading the graph imports its module.
         """
-        return graph_tool("analyze_workflow", spec=spec, trace_inputs=trace_inputs,
+        return await graph_tool("analyze_workflow", spec=spec, trace_inputs=trace_inputs,
                           measurement_path=measurement_path)
 
     @server.tool(annotations=runs_code)
-    def bench_workflow(
+    async def bench_workflow(
         spec: Spec,
         dataset_path: Annotated[str | None, Field(
             description="Golden set JSONL under the project root, one {\"input\": ..., "
@@ -955,7 +1005,7 @@ def build_server(
         total-cost saving, and a regression gate that fails if quality drops by more than
         max_quality_drop. With provider 'fake' the numbers exercise the pipeline only.
         """
-        return graph_tool(
+        return await graph_tool(
             "bench_workflow", spec=spec, dataset_path=dataset_path, provider=provider,
             model=model, default_model=default_model, metric=metric,
             reference_key=reference_key, trials=trials, max_quality_drop=max_quality_drop,
@@ -980,7 +1030,7 @@ def build_server(
 
 
     @server.tool(annotations=runs_code)
-    def route_report(
+    async def route_report(
         spec: Spec,
         dataset_path: Annotated[str, Field(
             description="QA set JSONL under the project root, one {\"question\", "
@@ -1002,7 +1052,7 @@ def build_server(
         always-full and the oracle, each with quality and cost, plus the route quality
         gate. Compile: separate vs compiled. The stacked saving is illustrative.
         """
-        return graph_tool(
+        return await graph_tool(
             "route_report", spec=spec, dataset_path=dataset_path, provider=provider,
             cheap_model=cheap_model, full_model=full_model, compile_model=compile_model,
             metric=metric, reference_key=reference_key, max_usd=max_usd,
@@ -1029,6 +1079,74 @@ def build_server(
     return server
 
 
+CONFIG_CLIENTS = ("claude-code", "claude-desktop", "cursor", "vscode", "devin", "generic")
+
+_CONFIG_WHERE = {
+    "claude-code": "Run this from your project folder (add --scope project to share it).",
+    "claude-desktop": "Merge into claude_desktop_config.json (Claude menu > Settings... > "
+                      "Developer > Edit Config), then quit and restart Claude Desktop.",
+    "cursor": "Save as .cursor/mcp.json in your project (or ~/.cursor/mcp.json).",
+    "vscode": "Save as .mcp.json at the workspace root, then run 'MCP: List Servers'.",
+    "devin": "Save as .devin/mcp_config.json in your project "
+             "(or ~/.config/devin/mcp_config.json).",
+    "generic": "Use this command and these args in your client's stdio server config.",
+}
+
+
+def _server_command() -> list[str]:
+    """How to start THIS environment's server: its agentfold-mcp script if present,
+    else ``python -m agentfold.mcp_server`` with this interpreter. sys.executable is
+    used as-is (not resolved), so a venv's python stays the venv's python."""
+    bindir = Path(sys.executable).parent
+    for name in ("agentfold-mcp", "agentfold-mcp.exe"):
+        script = bindir / name
+        if script.is_file():
+            return [str(script)]
+    return [sys.executable, "-m", "agentfold.mcp_server"]
+
+
+def print_config(client: str, root: Path, args: argparse.Namespace) -> int:
+    """Print a ready-to-paste stdio config with this environment's absolute paths.
+
+    The config goes to stdout (pipe it straight into a file); hints and warnings go
+    to stderr. It never includes an API key.
+    """
+    import shlex
+
+    cmd = _server_command()
+    server_args = cmd[1:] + ["--project-root", str(root.resolve())]
+    for prefix in args.allow:
+        server_args += ["--allow", prefix]
+    if args.allow_trace:
+        server_args.append("--allow-trace")
+    if args.timeout != DEFAULT_TIMEOUT_S:
+        server_args += ["--timeout", f"{args.timeout:g}"]
+    if args.runs_dir:
+        server_args += ["--runs-dir", str(Path(args.runs_dir).expanduser().resolve())]
+
+    if client == "claude-code":
+        words = ["claude", "mcp", "add", "--transport", "stdio", "agentfold", "--",
+                 cmd[0], *server_args]
+        print(shlex.join(words) if _POSIX else subprocess.list2cmdline(words))
+    else:
+        entry: dict[str, Any] = {"command": cmd[0], "args": server_args}
+        if client == "vscode":
+            entry = {"type": "stdio", **entry}
+        print(json.dumps({"mcpServers": {"agentfold": entry}}, indent=2))
+
+    def note(msg: str) -> None:
+        print(f"agentfold-mcp: {msg}", file=sys.stderr)
+
+    note(_CONFIG_WHERE[client])
+    note("for paid runs, give the server ANTHROPIC_API_KEY through the client's env "
+         "setting for it; never put a key in a file you commit")
+    for module, extra in (("mcp", "mcp"), ("langgraph", "langgraph")):
+        if importlib.util.find_spec(module) is None:
+            note(f"warning: {module!r} is not installed in this environment "
+                 f"({sys.executable}); run: pip install \"agentfold[{extra}]\"")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="agentfold-mcp",
@@ -1045,6 +1163,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="streamable-http bind address (default 127.0.0.1)")
     p.add_argument("--port", type=int, default=8000,
                    help="streamable-http port (default 8000); the endpoint is /mcp")
+    p.add_argument(
+        "--print-config", choices=CONFIG_CLIENTS, default=None, metavar="CLIENT",
+        help="print a ready-to-paste stdio config for this environment and project, then "
+        f"exit; CLIENT is one of: {', '.join(CONFIG_CLIENTS)}",
+    )
     p.add_argument(
         "--project-root", default=None,
         help="stdio only: graphs and files must live under this directory (default: cwd)",
@@ -1086,6 +1209,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"agentfold-mcp: error: --project-root {root} is not a directory",
               file=sys.stderr)
         return 2
+    if args.print_config:
+        if http:
+            parser.error("--print-config writes configs for the stdio transport; for the "
+                         "examples-only HTTP demo, see the README")
+        return print_config(args.print_config, root, args)
     try:
         server = build_server(
             root, examples_only=http, allow=args.allow, allow_trace=args.allow_trace,

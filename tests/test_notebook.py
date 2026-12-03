@@ -111,7 +111,9 @@ def test_notebook_runs_top_to_bottom_offline(tmp_path: Path) -> None:
         "Verdict: PARTIAL",
         "Verdict: NOT COMPILABLE",
         "[role: synthesize]",          # the single cached conversation is printed
-        "input-cost saved",            # the offline bench ran
+        "input-cost saved",            # the offline bench ran ...
+        "SIMULATED with FakeLLM",      # ... and its output says the numbers are not real
+        "simulated input-cost saved",
         "one model: compilable",       # the inline graph
         "two models: not_compilable",
         "Skipped (RUN_LIVE = False)",  # no key needed
