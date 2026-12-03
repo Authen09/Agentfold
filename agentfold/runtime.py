@@ -31,7 +31,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from agentfold.ir import AgentNode, UnsupportedGraph, Workflow
+from agentfold.ir import AgentNode, Workflow
 from agentfold.llm.types import Message
 
 END = "__end__"
@@ -118,12 +118,6 @@ class SingleAgentRunner:
         for edge in self.wf.edges_from(node_id):
             if edge.router is not None:
                 label = edge.router(state)
-                if label is not None and not isinstance(label, str):
-                    raise UnsupportedGraph(
-                        f"router at {node_id!r} returned {type(label).__name__} "
-                        f"({label!r:.80}), not a node label; Send / parallel fan-out "
-                        "is not supported in v0.1"
-                    )
                 target = self._pathmap.get(node_id, {}).get(label, label)
                 return None if target in (END, None) else target
             if edge.dst is not None:
