@@ -300,6 +300,15 @@ def structural_issues(builder: Any) -> list[tuple[str, str, str]]:
                     "conditional edge; LangGraph runs them in parallel, which is a non-goal",
                 )
             )
+        if any(_references_send(_router_fn(b)) for b in named.values()):
+            issues.append(
+                (
+                    "send_fanout",
+                    "structure",
+                    f"node {src!r} has a router that uses Send (map-reduce fan-out); "
+                    "parallel fan-out is a non-goal in v0.1",
+                )
+            )
         if any(_router_fn(b) is None for b in named.values()):
             issues.append(
                 (
@@ -310,6 +319,23 @@ def structural_issues(builder: Any) -> list[tuple[str, str, str]]:
             )
 
     return issues
+
+
+def _references_send(fn: Any) -> bool:
+    """Best-effort: does this router's code name ``Send``?
+
+    Walks nested code objects too (comprehensions and inner lambdas are separate
+    code objects on Python 3.11). A router that hides ``Send`` behind a helper is
+    not caught here; the runtime refuses its non-string return value instead.
+    """
+    code = getattr(fn, "__code__", None)
+    stack = [code] if code is not None else []
+    while stack:
+        c = stack.pop()
+        if "Send" in c.co_names or "Send" in c.co_freevars:
+            return True
+        stack.extend(k for k in c.co_consts if hasattr(k, "co_names"))
+    return False
 
 
 def _router_fn(branchspec: Any) -> Any:
