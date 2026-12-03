@@ -747,13 +747,31 @@ def run_request(request: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "message": f"{tool} failed: {type(e).__name__}: {e}"}
 
 
+# Module-level so tests can exercise the non-POSIX branch on any OS.
+_POSIX = os.name == "posix"
+
+
 def _kill(proc: subprocess.Popen[bytes]) -> None:
-    try:
-        if os.name == "posix":
+    """Stop the worker AND anything it started.
+
+    POSIX: the worker leads its own session, so killing the process group takes its
+    children with it. Windows: ``taskkill /T`` kills the process tree; if taskkill
+    is unavailable we still kill the worker itself.
+    """
+    if _POSIX:
+        try:
             os.killpg(proc.pid, signal.SIGKILL)
-        else:  # pragma: no cover - Windows
-            proc.kill()
-    except (ProcessLookupError, PermissionError):  # pragma: no cover - already gone
+        except (ProcessLookupError, PermissionError):  # pragma: no cover - already gone
+            pass
+        return
+    try:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                       capture_output=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        proc.kill()
+    except OSError:  # pragma: no cover - already gone
         pass
 
 
@@ -773,13 +791,18 @@ def run_in_worker(tool: str, settings: ServerSettings, kwargs: dict[str, Any]) -
     proc = subprocess.Popen(
         [sys.executable, "-P", "-m", "agentfold._mcp_worker"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        cwd=str(settings.project_root), env=env, start_new_session=(os.name == "posix"),
+        cwd=str(settings.project_root), env=env, start_new_session=_POSIX,
     )
     try:
         out, err = proc.communicate(request.encode("utf-8"), timeout=settings.timeout_s)
     except subprocess.TimeoutExpired:
         _kill(proc)
-        proc.communicate()
+        try:  # a grandchild that escaped the kill could hold the pipes open
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:  # pragma: no cover - defensive
+            for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                if pipe is not None:
+                    pipe.close()
         raise WorkerFailure(
             f"{tool} timed out after {settings.timeout_s:g}s and was stopped; start "
             "agentfold-mcp with a larger --timeout for long runs"

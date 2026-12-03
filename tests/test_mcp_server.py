@@ -599,8 +599,11 @@ def test_symlink_out_of_project_root_is_refused(project: Path, tmp_path_factory:
     outside = tmp_path_factory.mktemp("outside_target")
     (outside / "target.py").write_text("graph = 1\n")
     (outside / "data.jsonl").write_text('{"input": 1}\n')
-    (project / "linked.py").symlink_to(outside / "target.py")
-    (project / "linked.jsonl").symlink_to(outside / "data.jsonl")
+    try:
+        (project / "linked.py").symlink_to(outside / "target.py")
+        (project / "linked.jsonl").symlink_to(outside / "data.jsonl")
+    except OSError:  # pragma: no cover - Windows without symlink rights
+        pytest.skip("this platform does not allow creating symlinks")
     settings = mcp_server.ServerSettings(project_root=project)
     with pytest.raises(mcp_server.SpecRefused, match="outside the project root"):
         mcp_server.classify_spec("linked:graph", settings)
@@ -659,3 +662,69 @@ def test_runs_dir_flag_moves_the_run_logs(project: Path, tmp_path_factory: Any) 
     _data(_call(server, "bench_workflow", {"spec": "examples.graphs.linear:graph"}))
     assert list(runs.glob("mcp-*.jsonl"))
     assert not (project / "runs").exists()
+
+
+# --- stopping runaway work (timeouts, child processes, both kill paths) ----------
+
+_SPAWNS_CHILD = """
+import subprocess, sys, time
+HEARTBEAT = {hb!r}
+subprocess.Popen([sys.executable, "-c",
+    "import time\\nwhile True:\\n    open(%r, 'w').write(str(time.time()))\\n    time.sleep(0.1)"
+    % HEARTBEAT])
+time.sleep(60)
+"""
+
+
+def _heartbeat_stopped(hb: Path) -> bool:
+    import time
+
+    time.sleep(1.0)  # let any surviving child write once more
+    first = hb.read_text() if hb.exists() else ""
+    time.sleep(1.0)
+    return (hb.read_text() if hb.exists() else "") == first
+
+
+@needs_mcp
+def test_timeout_also_stops_processes_the_graph_started(project: Path) -> None:
+    hb = project / "heartbeat.txt"
+    src = _SPAWNS_CHILD.format(hb=str(hb))
+    mod = _write_module(project, f"spawner_{uuid.uuid4().hex[:6]}", src)
+    res = _call(mcp_server.build_server(project, timeout_s=4), "analyze_workflow",
+                {"spec": f"{mod}:graph"})
+    assert res.is_error and "timed out" in _text(res)
+    assert hb.exists(), "the child process should have started before the timeout"
+    assert _heartbeat_stopped(hb), "a child of the timed-out worker is still running"
+
+
+@needs_mcp
+def test_non_posix_kill_path_still_stops_a_hung_worker(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Forces the Windows branch (taskkill, then proc.kill). On POSIX taskkill is
+    missing, so this covers the fallback; the Windows CI job covers taskkill itself."""
+    import time
+
+    monkeypatch.setattr(mcp_server, "_POSIX", False)
+    hang = _write_module(project, f"hang_{uuid.uuid4().hex[:6]}", "import time\ntime.sleep(60)\n")
+    t0 = time.monotonic()
+    res = _call(mcp_server.build_server(project, timeout_s=2), "analyze_workflow",
+                {"spec": f"{hang}:graph"})
+    assert res.is_error and "timed out after 2s" in _text(res)
+    assert time.monotonic() - t0 < 20
+
+
+@needs_mcp
+def test_runaway_dataset_is_stopped_by_the_timeout(project: Path) -> None:
+    """There is no dataset-size cap; the per-call timeout is what bounds a huge run."""
+    import time
+
+    big = project / "huge.jsonl"
+    line = json.dumps({"input": {"topic": "t"}, "reference": "t"})
+    big.write_text("\n".join([line] * 200_000))
+    t0 = time.monotonic()
+    res = _call(mcp_server.build_server(project, timeout_s=3), "bench_workflow", {
+        "spec": f"{_pkg(project)}.graph:graph", "dataset_path": "huge.jsonl",
+    })
+    assert res.is_error and "timed out after 3s" in _text(res)
+    assert time.monotonic() - t0 < 25
