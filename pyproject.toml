@@ -63,6 +63,10 @@ dev = [
     "openai>=1.40",
     # MCP server tests (in-process Client). importorskipped when absent.
     "mcp>=2.3,<3",
+    # Executes examples/notebooks/*.ipynb offline in tests. importorskipped when absent.
+    "nbformat>=5.9",
+    "nbclient>=0.10",
+    "ipykernel>=6.29",
 ]
 
 [project.scripts]
@@ -98,6 +102,8 @@ select = ["E", "F", "I", "UP", "B"]
 # lambdas run in the same loop pass that creates them, so B023 does not apply.
 "frontend/tests/*.py" = ["E501", "B023"]
 "tests/test_site_*.py" = ["E501"]
+# Notebooks install a package and then import it in the same cell.
+"*.ipynb" = ["E402"]
 
 [tool.mypy]
 python_version = "3.11"
