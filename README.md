@@ -117,6 +117,192 @@ Worked examples: `python -m examples.run_examples` (see `examples/README.md`).
 
 ---
 
+## Use agentfold from any MCP client
+
+`agentfold-mcp` is an MCP server, so agentfold works with any MCP-compatible
+client: Claude Code, Claude Desktop, Cursor, VS Code, Windsurf / Devin Desktop and
+others. It exposes these tools:
+
+| Tool | What it does |
+|---|---|
+| `analyze_workflow` | verdict + Proposition-1 findings + fallback nodes (cost only from a measurement) |
+| `bench_workflow` | separate vs compiled, quality next to cost, regression gate |
+| `route_report` | compile-saving and route-saving on one QA set |
+| `gateway_savings` | read-only summary of a gateway event log |
+| `list_examples` | the bundled example graphs and their expected verdicts |
+
+plus the resource `agentfold://results/phase1` (the measured table above, losses
+included), so agents quote measured numbers instead of inventing them.
+
+> `agentfold-mcp` ships in **agentfold 0.3.0**. Until that is on PyPI, install
+> from a clone: `pip install -e ".[mcp,langgraph]"`.
+
+**The one thing to get right: run the server inside your project's environment.**
+To analyse *your* graphs, the server has to import your code, so it must run in
+the environment where your code and LangGraph are installed:
+
+```bash
+cd /abs/path/to/your-project
+.venv/bin/pip install "agentfold[mcp]"     # into the project's own venv
+.venv/bin/agentfold-mcp                     # or: uv run agentfold-mcp
+```
+
+An isolated `uvx --from "agentfold[mcp,langgraph]" agentfold-mcp` can't import
+your project's dependencies, so in practice it only reaches the bundled examples.
+On Windows the script is `.venv\Scripts\agentfold-mcp.exe`.
+
+In every config below, replace `/abs/path/to/your-project` and use **absolute
+paths**: desktop apps don't start in your project folder.
+
+### Claude Code
+
+```bash
+cd /abs/path/to/your-project
+claude mcp add --transport stdio agentfold -- \
+  /abs/path/to/your-project/.venv/bin/agentfold-mcp --project-root /abs/path/to/your-project
+claude mcp get agentfold        # should show "✔ Connected"
+```
+
+Everything after `--` is passed to the server untouched. The default scope is
+`local` (just you, this project); `--scope project` writes a shared `.mcp.json`
+instead. Remove it with `claude mcp remove agentfold`.
+([docs](https://code.claude.com/docs/en/mcp))
+
+### Claude Desktop
+
+Edit `claude_desktop_config.json` (Claude menu → Settings… → Developer → Edit
+Config). It lives at `~/Library/Application Support/Claude/claude_desktop_config.json`
+on macOS and `%APPDATA%\Claude\claude_desktop_config.json` on Windows:
+
+```json
+{
+  "mcpServers": {
+    "agentfold": {
+      "command": "/abs/path/to/your-project/.venv/bin/agentfold-mcp",
+      "args": ["--project-root", "/abs/path/to/your-project"]
+    }
+  }
+}
+```
+
+Then quit Claude Desktop completely and start it again.
+([docs](https://modelcontextprotocol.io/docs/develop/connect-local-servers))
+
+### Cursor
+
+Create `.cursor/mcp.json` in your project (or `~/.cursor/mcp.json` for every
+project). `${workspaceFolder}` is the folder that contains `.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "agentfold": {
+      "command": "${workspaceFolder}/.venv/bin/agentfold-mcp",
+      "args": ["--project-root", "${workspaceFolder}"]
+    }
+  }
+}
+```
+
+(Format as documented at
+[docs.grok.com/build/agents-window/mcp](https://docs.grok.com/build/agents-window/mcp),
+where Cursor's MCP docs link leads as of 3 Dec 2026.)
+
+### VS Code (GitHub Copilot)
+
+Create `.mcp.json` at the workspace root:
+
+```json
+{
+  "mcpServers": {
+    "agentfold": {
+      "type": "stdio",
+      "command": "/abs/path/to/your-project/.venv/bin/agentfold-mcp",
+      "args": ["--project-root", "/abs/path/to/your-project"]
+    }
+  }
+}
+```
+
+Run **MCP: List Servers** to check it. This workspace-root form takes no `cwd`,
+hence the absolute paths. The older `.vscode/mcp.json` format (top-level key
+`"servers"`) still works, but VS Code marks it deprecated.
+([docs](https://code.visualstudio.com/docs/copilot/customization/mcp-servers))
+
+### Windsurf / Devin Desktop
+
+Windsurf's MCP docs now lead to Devin Desktop. Add the server to
+`.devin/mcp_config.json` in your project, or to `~/.config/devin/mcp_config.json`
+(`%APPDATA%\devin\mcp_config.json` on Windows) for every project:
+
+```json
+{
+  "mcpServers": {
+    "agentfold": {
+      "command": "/abs/path/to/your-project/.venv/bin/agentfold-mcp",
+      "args": ["--project-root", "/abs/path/to/your-project"]
+    }
+  }
+}
+```
+
+([docs](https://docs.devin.ai/cli/extensibility/mcp/configuration.md))
+
+### Any other stdio client
+
+Give it this command and arguments; most clients use the same `mcpServers` shape:
+
+```json
+{
+  "command": "/abs/path/to/your-project/.venv/bin/agentfold-mcp",
+  "args": ["--project-root", "/abs/path/to/your-project"],
+  "env": { "AGENTFOLD_MAX_USD": "1.00" }
+}
+```
+
+**Keys and spend.** The default provider is the offline `fake`, which costs
+nothing. A real run needs `provider="anthropic"` plus a `max_usd` (the total for
+that run, also capped by `AGENTFOLD_MAX_USD`), and `ANTHROPIC_API_KEY` in the
+server's environment. No tool accepts a key as an argument. Don't put keys in a
+config file you commit, such as a shared `.mcp.json`.
+
+### What the server will and won't do
+
+Tool arguments can come from a model that read something malicious, so the
+server treats them as untrusted:
+
+- It only loads a `module:attr` that lives under `--project-root` (narrow it
+  further with `--allow myapp.graphs`) or is a bundled example, and it never
+  calls the attribute: it has to already be a graph object.
+- Your graphs load in a short-lived worker process with a `--timeout` (default
+  900 s). A crash, `sys.exit` or hang in your code fails that one call, not the
+  server, and each call sees your latest code.
+- `trace_inputs` runs your graph's own node functions, so it is off unless you
+  start the server with `--allow-trace`.
+- File arguments must sit under the project root. Run logs go to
+  `<project>/runs/` (change with `--runs-dir`).
+
+### Hosted demo: streamable HTTP (bundled examples only)
+
+```bash
+agentfold-mcp --transport streamable-http --host 0.0.0.0 --port 8000
+# endpoint: http://<host>:8000/mcp
+claude mcp add --transport http agentfold-demo http://127.0.0.1:8000/mcp
+```
+
+This mode is **examples-only, enforced in code**: it loads only the bundled example
+graphs, uses only the offline `fake` provider, refuses file arguments, and doesn't
+offer `route_report` or `gateway_savings`. It is for demo hosting, not your
+graphs. The MCP SDK turns on DNS-rebinding protection only for localhost binds;
+when you expose it, put it behind a reverse proxy with TLS. Claude Desktop and
+claude.ai add remote servers as custom connectors (Customize → Connectors),
+which need a public HTTPS URL on port 443.
+
+**Analyse your own graph locally (CLI, MCP, Colab). The Space demos the bundled
+examples.**
+
+---
+
 ## How it fits together
 
 ```

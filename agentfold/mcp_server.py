@@ -509,6 +509,10 @@ def _validate(
         if kw.get("measurement_path"):
             out["measurement"] = resolve_path(kw["measurement_path"], settings)
         return out
+    if settings.examples_only and kw.get("provider", "fake") != "fake":
+        raise SpecRefused(
+            "this server runs in examples-only mode, which is offline: provider must be 'fake'"
+        )
     metric = kw.get("metric", "none")
     if metric not in METRICS:
         raise SpecRefused(f"metric must be one of {list(METRICS)}, got {metric!r}")
@@ -860,9 +864,13 @@ def build_server(
         allow_trace=allow_trace, runs_dir=None if runs_dir is None else Path(runs_dir),
         timeout_s=timeout_s,
     )
-    server = MCPServer(
-        "agentfold", instructions=_INSTRUCTIONS, version=agentfold.__version__,
-    )
+    instructions = _INSTRUCTIONS
+    if examples_only:
+        instructions += (
+            " This server is examples-only: it serves the bundled example graphs with the "
+            "offline 'fake' provider and refuses any other module, file or provider."
+        )
+    server = MCPServer("agentfold", instructions=instructions, version=agentfold.__version__)
 
     def guard(fn: Callable[[], dict[str, Any]], what: str) -> dict[str, Any]:
         try:
@@ -954,6 +962,23 @@ def build_server(
             max_usd=max_usd,
         )
 
+    @server.tool(annotations=read_only)
+    def list_examples() -> dict[str, Any]:
+        """List the example graphs bundled with agentfold and their expected verdicts.
+
+        Each spec can be passed to analyze_workflow or bench_workflow as is.
+        """
+        return guard(lambda: list_examples_impl(settings), "list_examples")
+
+    @server.resource(PHASE1_URI, name="phase1_results", mime_type="text/markdown",
+                     description="Measured Phase 1 compile results, losses included.")
+    def phase1_results() -> str:
+        return PHASE1_RESULTS_MD
+
+    if examples_only:  # route_report and gateway_savings only work on files
+        return server
+
+
     @server.tool(annotations=runs_code)
     def route_report(
         spec: Spec,
@@ -1001,41 +1026,38 @@ def build_server(
         return guard(lambda: gateway_savings_impl(
             settings, events_log_path, by_key, since, until), "gateway_savings")
 
-    @server.tool(annotations=read_only)
-    def list_examples() -> dict[str, Any]:
-        """List the example graphs bundled with agentfold and their expected verdicts.
-
-        Each spec can be passed to analyze_workflow or bench_workflow as is.
-        """
-        return guard(lambda: list_examples_impl(settings), "list_examples")
-
-    @server.resource(PHASE1_URI, name="phase1_results", mime_type="text/markdown",
-                     description="Measured Phase 1 compile results, losses included.")
-    def phase1_results() -> str:
-        return PHASE1_RESULTS_MD
-
     return server
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="agentfold-mcp",
-        description="Serve agentfold's tools over MCP (stdio). Run it inside the project "
-        "whose graphs you want to analyse.",
+        description="Serve agentfold's tools over MCP. stdio (default) is for your own "
+        "graphs: run it inside your project's environment. streamable-http is for demo "
+        "hosting and serves the bundled example graphs only.",
     )
     p.add_argument("--version", action="version", version=f"agentfold {agentfold.__version__}")
     p.add_argument(
-        "--project-root", default=".",
-        help="only graphs and files under this directory can be loaded (default: cwd)",
+        "--transport", choices=["stdio", "streamable-http"], default="stdio",
+        help="stdio (default) or streamable-http (examples-only, offline)",
+    )
+    p.add_argument("--host", default="127.0.0.1",
+                   help="streamable-http bind address (default 127.0.0.1)")
+    p.add_argument("--port", type=int, default=8000,
+                   help="streamable-http port (default 8000); the endpoint is /mcp")
+    p.add_argument(
+        "--project-root", default=None,
+        help="stdio only: graphs and files must live under this directory (default: cwd)",
     )
     p.add_argument(
         "--allow", action="append", default=[], metavar="MODULE_PREFIX",
-        help="only load project graphs from these module prefixes (repeatable), "
-        "e.g. --allow myapp.graphs",
+        help="stdio only: load project graphs only from these module prefixes "
+        "(repeatable), e.g. --allow myapp.graphs",
     )
     p.add_argument(
         "--allow-trace", action="store_true",
-        help="let analyze_workflow's trace_inputs run your graph's own node functions",
+        help="stdio only: let analyze_workflow's trace_inputs run your graph's own node "
+        "functions",
     )
     p.add_argument(
         "--timeout", type=float, default=DEFAULT_TIMEOUT_S, metavar="SECONDS",
@@ -1043,7 +1065,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--runs-dir", default=None,
-        help="where run logs go (default: <project-root>/runs)",
+        help="where run logs go (default: <project-root>/runs; a temp dir for streamable-http)",
     )
     return p
 
@@ -1051,16 +1073,22 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    root = Path(args.project_root).expanduser()
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    http = args.transport == "streamable-http"
+    if http and (args.project_root is not None or args.allow or args.allow_trace):
+        parser.error(
+            "--project-root, --allow and --allow-trace apply to stdio only; "
+            "--transport streamable-http serves the bundled examples only"
+        )
+    root = Path(args.project_root or ".").expanduser()
     if not root.is_dir():
         print(f"agentfold-mcp: error: --project-root {root} is not a directory",
               file=sys.stderr)
         return 2
-    if args.timeout <= 0:
-        parser.error("--timeout must be positive")
     try:
         server = build_server(
-            root, allow=args.allow, allow_trace=args.allow_trace,
+            root, examples_only=http, allow=args.allow, allow_trace=args.allow_trace,
             runs_dir=args.runs_dir, timeout_s=args.timeout,
         )
     except MissingExtra:
@@ -1069,7 +1097,11 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as e:
         print(f"agentfold-mcp: error: {e}", file=sys.stderr)
         return 2
-    server.run()
+    if http:
+        # The SDK turns on DNS-rebinding protection for localhost binds by itself.
+        server.run(transport="streamable-http", host=args.host, port=args.port)
+    else:
+        server.run()
     return 0
 
 

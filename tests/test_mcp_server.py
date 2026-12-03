@@ -728,3 +728,127 @@ def test_runaway_dataset_is_stopped_by_the_timeout(project: Path) -> None:
     })
     assert res.is_error and "timed out after 3s" in _text(res)
     assert time.monotonic() - t0 < 25
+
+
+# --- Phase 2: streamable-http is examples-only --------------------------------------
+
+EXAMPLE_TOOLS = {"analyze_workflow", "bench_workflow", "list_examples"}
+
+
+@needs_mcp
+def test_examples_only_server_exposes_only_example_tools(project: Path) -> None:
+    server = mcp_server.build_server(project, examples_only=True)
+    listed = _run(server, lambda c: c.list_tools())
+    # route_report and gateway_savings only work on files, which this mode refuses.
+    assert {t.name for t in listed.tools} == EXAMPLE_TOOLS
+
+
+@needs_mcp
+def test_examples_only_refuses_project_graph_even_when_present(project: Path) -> None:
+    server = mcp_server.build_server(project, examples_only=True)
+    res = _call(server, "analyze_workflow", {"spec": f"{_pkg(project)}.graph:graph"})
+    assert res.is_error and "examples-only" in _text(res)
+    assert not any(m.startswith(_pkg(project)) for m in sys.modules)
+
+
+@needs_mcp
+def test_examples_only_refuses_files_and_paid_providers(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-real-key")  # must never be used here
+    server = mcp_server.build_server(project, examples_only=True)
+    spec = "examples.graphs.linear:graph"
+    res = _call(server, "bench_workflow", {"spec": spec, "dataset_path": "golden.jsonl"})
+    assert res.is_error and "examples-only" in _text(res)
+    res = _call(server, "analyze_workflow", {"spec": spec, "measurement_path": "measurement.json"})
+    assert res.is_error and "examples-only" in _text(res)
+    res = _call(server, "bench_workflow", {"spec": spec, "provider": "anthropic", "max_usd": 1.0})
+    assert res.is_error and "provider must be 'fake'" in _text(res)
+
+
+@needs_mcp
+def test_examples_only_runs_bundled_examples_offline(project: Path) -> None:
+    server = mcp_server.build_server(project, examples_only=True)
+    out = _data(_call(server, "analyze_workflow", {
+        "spec": "examples.graphs.dynamic_router:graph", "trace_inputs": [{"n": 0}],
+    }))
+    assert out["verdict"] in {"compilable", "partial"}
+    bench = _data(_call(server, "bench_workflow", {"spec": "examples.graphs.linear:graph"}))
+    assert bench["provider"] == "fake"
+
+
+@pytest.mark.parametrize("extra", [
+    ["--allow", "mypkg"], ["--allow-trace"], ["--project-root", "."],
+])
+def test_http_transport_rejects_project_options(
+    extra: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        mcp_server.main(["--transport", "streamable-http", *extra])
+    assert exc.value.code == 2
+    assert "serves the bundled examples only" in capsys.readouterr().err
+
+
+@needs_mcp
+def test_streamable_http_server_is_examples_only(project: Path) -> None:
+    """A real HTTP server process: lists the example tools, serves a bundled example,
+    and refuses the project graph sitting in its working directory."""
+    import socket
+    import subprocess
+    import time
+
+    from mcp import Client
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "agentfold.mcp_server", "--transport", "streamable-http",
+         "--port", str(port)],
+        cwd=str(project), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    url = f"http://127.0.0.1:{port}/mcp"
+
+    async def go() -> tuple[set[str], Any, Any]:
+        async with Client(url) as client:
+            tools = await client.list_tools()
+            ok = await client.call_tool("analyze_workflow",
+                                        {"spec": "examples.graphs.linear:graph"})
+            refused = await client.call_tool("analyze_workflow",
+                                             {"spec": f"{_pkg(project)}.graph:graph"})
+            return {t.name for t in tools.tools}, ok, refused
+
+    try:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                names, ok, refused = asyncio.run(go())
+                break
+            except Exception:
+                if time.monotonic() > deadline or proc.poll() is not None:
+                    raise
+                time.sleep(0.5)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+    assert names == EXAMPLE_TOOLS
+    assert _data(ok)["verdict"] == "compilable"
+    assert refused.is_error and "examples-only" in _text(refused)
+
+
+@needs_mcp
+def test_readme_mcp_section_matches_the_server(project: Path) -> None:
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## Use agentfold from any MCP client", 1)[1].split("\n## How", 1)[0]
+    # Every flag the section mentions exists on agentfold-mcp.
+    known = {opt for a in mcp_server.build_parser()._actions for opt in a.option_strings}
+    mcp_flags = {"--project-root", "--allow", "--allow-trace", "--timeout", "--runs-dir",
+                 "--transport", "--host", "--port"}
+    mentioned = set(re.findall(r"--[a-z][a-z-]+", section)) & (mcp_flags | known)
+    assert mentioned <= known, mentioned - known
+    assert {"--allow", "--allow-trace", "--timeout", "--transport"} <= mentioned
+    # The tool table lists exactly the stdio server's tools.
+    table = set(re.findall(r"^\| `([a-z_]+)` \|", section, re.M))
+    listed = _run(mcp_server.build_server(project), lambda c: c.list_tools())
+    assert table == {t.name for t in listed.tools}
+    assert mcp_server.PHASE1_URI in section
