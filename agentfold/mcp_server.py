@@ -16,12 +16,20 @@ Tools (JSON results, same labels and wording as the CLI):
 and one resource, ``agentfold://results/phase1``: the measured Phase 1 table.
 
 Safety. Tool arguments can come from a prompt-injected model, so they are
-untrusted. A ``module:attr`` spec is only imported when its file lives under the
-project root or is one of the bundled examples, and the named attribute is never
-*called*: it has to already be a graph object. File arguments must sit under the
-project root. The default provider is the offline ``fake``; a paid provider needs
-an explicit ``max_usd`` (further capped by ``AGENTFOLD_MAX_USD``). API keys come
-from the server's environment only and are never tool arguments.
+untrusted:
+
+* A ``module:attr`` spec is only loaded when its file lives under the project root
+  (optionally narrowed with ``--allow``) or is one of the bundled examples. The
+  named attribute is never *called*; it has to already be a graph object.
+* Your own graphs are loaded in a short-lived worker subprocess with a timeout, so
+  a module that crashes, calls ``sys.exit`` or hangs costs one call, not the
+  server, and every call sees your latest code.
+* ``trace_inputs`` runs your graph's own node functions, so it is refused unless
+  the server was started with ``--allow-trace``.
+* File arguments must sit under the project root.
+* The default provider is the offline ``fake``. A paid provider needs an explicit
+  ``max_usd``: one spend pool shared by every client in the run, further capped
+  by ``AGENTFOLD_MAX_USD``. API keys come from the environment only.
 
 This module imports without the ``mcp`` extra; ``build_server`` raises a clear
 install hint when the SDK is missing.
@@ -35,10 +43,13 @@ import importlib.util
 import json
 import os
 import re
+import signal
+import subprocess
 import sys
 import tempfile
+import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib.machinery import ModuleSpec, PathFinder
 from pathlib import Path
@@ -55,7 +66,9 @@ from agentfold._report import (
     _resolve_model,
     _usage_from,
 )
+from agentfold.llm.client import BudgetedClient
 from agentfold.llm.pricing import PRICES
+from agentfold.llm.types import BudgetExceeded
 
 PHASE1_URI = "agentfold://results/phase1"
 INSTALL_HINT = 'agentfold-mcp needs the MCP SDK: pip install "agentfold[mcp]"'
@@ -129,8 +142,15 @@ _INSTRUCTIONS = (
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
+DEFAULT_TIMEOUT_S = 900.0
+
+
 class SpecRefused(ValueError):
     """A tool argument was refused (outside the allowed roots, malformed, ...)."""
+
+
+class WorkerFailure(RuntimeError):
+    """The subprocess that loads a user's graph failed, crashed or timed out."""
 
 
 class MissingExtra(ImportError):
@@ -141,18 +161,49 @@ class MissingExtra(ImportError):
 class ServerSettings:
     project_root: Path
     examples_only: bool = False
+    # Optional module prefixes a project spec must match (e.g. "mypkg.graphs").
+    allow: tuple[str, ...] = field(default_factory=tuple)
+    # trace_inputs runs the graph's own node functions; off unless opted in.
+    allow_trace: bool = False
+    runs_dir: Path | None = None
+    timeout_s: float = DEFAULT_TIMEOUT_S
 
     def __post_init__(self) -> None:
         self.project_root = Path(self.project_root).expanduser().resolve()
+        self.allow = tuple(self.allow)
+        if self.runs_dir is not None:
+            self.runs_dir = Path(self.runs_dir).expanduser().resolve()
+        for prefix in self.allow:
+            if not all(_IDENT.match(p) for p in prefix.split(".")):
+                raise ValueError(f"--allow expects a dotted module prefix, got {prefix!r}")
 
     @property
     def log_dir(self) -> Path:
+        if self.runs_dir is not None:
+            return self.runs_dir
         if self.examples_only:
             return Path(tempfile.gettempdir()) / "agentfold-mcp-runs"
         return self.project_root / "runs"
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "project_root": str(self.project_root), "examples_only": self.examples_only,
+            "allow": list(self.allow), "allow_trace": self.allow_trace,
+            "runs_dir": None if self.runs_dir is None else str(self.runs_dir),
+            "timeout_s": self.timeout_s,
+        }
 
-# --- loading graphs safely ----------------------------------------------------
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> "ServerSettings":
+        return cls(
+            project_root=Path(d["project_root"]), examples_only=bool(d["examples_only"]),
+            allow=tuple(d.get("allow") or ()), allow_trace=bool(d.get("allow_trace")),
+            runs_dir=None if d.get("runs_dir") is None else Path(d["runs_dir"]),
+            timeout_s=float(d.get("timeout_s", DEFAULT_TIMEOUT_S)),
+        )
+
+
+# --- classifying and loading graphs safely --------------------------------------
 
 
 def _parse_spec(spec: str) -> tuple[str, str]:
@@ -184,6 +235,54 @@ def _bundled_name(module: str) -> str | None:
     return None
 
 
+def _inside(path: str | os.PathLike[str], root: Path) -> bool:
+    return Path(path).resolve().is_relative_to(root)
+
+
+def _outside(module: str, root: Path) -> SpecRefused:
+    return SpecRefused(
+        f"module {module!r} is outside the project root {root}; agentfold-mcp only "
+        "imports graphs from the project root (--project-root) or the bundled examples"
+    )
+
+
+def classify_spec(spec: str, settings: ServerSettings) -> tuple[str, str, str]:
+    """Return ``("bundled" | "project", module, attr)`` WITHOUT importing anything.
+
+    Refuses malformed specs, project modules in examples-only mode, modules outside
+    an ``--allow`` list, and top-level modules that are not files under the project
+    root. The worker repeats the full check before it imports.
+    """
+    module, attr = _parse_spec(spec)
+    if _bundled_name(module) is not None:
+        return "bundled", module, attr
+    if settings.examples_only:
+        raise SpecRefused(
+            f"this server runs in examples-only mode and only loads the bundled examples "
+            f"(see list_examples); refused {spec!r}"
+        )
+    if settings.allow and not any(
+        module == p or module.startswith(p + ".") for p in settings.allow
+    ):
+        raise SpecRefused(
+            f"module {module!r} is not in the server's --allow list {list(settings.allow)}"
+        )
+    root = settings.project_root
+    top = module.split(".", 1)[0]
+    found = PathFinder.find_spec(top, [str(root)])
+    if found is None:
+        try:
+            elsewhere = importlib.util.find_spec(top)  # top-level: never executes code
+        except (ImportError, ValueError):
+            elsewhere = None
+        if elsewhere is not None:
+            raise _outside(module, root)
+        raise SpecRefused(f"module {module!r} was not found under the project root {root}")
+    if not all(_inside(p, root) for p in _spec_locations(found)):
+        raise _outside(module, root)  # e.g. a symlink that points out of the root
+    return "project", module, attr
+
+
 def _load_bundled(name: str) -> Any:
     """Load a bundled example by its file path, under a private module name, so
     nothing on ``sys.path`` (e.g. a user's own ``examples`` package) can stand in."""
@@ -208,10 +307,6 @@ def _load_bundled(name: str) -> Any:
     return mod
 
 
-def _inside(path: str | os.PathLike[str], root: Path) -> bool:
-    return Path(path).resolve().is_relative_to(root)
-
-
 def _spec_locations(spec: ModuleSpec) -> list[str]:
     if spec.has_location and spec.origin:
         return [spec.origin]
@@ -225,19 +320,16 @@ def _module_locations(mod: Any) -> list[str]:
 
 
 def _check_project_module(module: str, root: Path) -> None:
-    """Resolve ``module`` WITHOUT importing it; refuse unless every package on the
-    way, and the module file itself, lives under ``root``."""
-    outside = SpecRefused(
-        f"module {module!r} is outside the project root {root}; agentfold-mcp only "
-        "imports graphs from the project root (--project-root) or the bundled examples"
-    )
+    """Resolve ``module`` WITHOUT importing it, the way the import system would
+    with ``root`` first on ``sys.path``; refuse unless every package on the way,
+    and the module file itself, lives under ``root``."""
     parts = module.split(".")
     for i in range(1, len(parts) + 1):
         loaded = sys.modules.get(".".join(parts[:i]))
         if loaded is not None:
             locs = _module_locations(loaded)
             if not locs or not all(_inside(p, root) for p in locs):
-                raise outside
+                raise _outside(module, root)
     # A top-level find_spec never executes module code (only dotted names import parents).
     spec = importlib.util.find_spec(parts[0])
     if spec is None:
@@ -245,7 +337,7 @@ def _check_project_module(module: str, root: Path) -> None:
     for part in parts[1:]:
         locs = _spec_locations(spec)
         if not locs or not all(_inside(p, root) for p in locs):
-            raise outside
+            raise _outside(module, root)
         search = spec.submodule_search_locations
         if not search:
             raise SpecRefused(f"{spec.name!r} is not a package, so {module!r} cannot exist")
@@ -255,7 +347,7 @@ def _check_project_module(module: str, root: Path) -> None:
         spec = found
     locs = _spec_locations(spec)
     if not locs or not all(_inside(p, root) for p in locs):
-        raise outside
+        raise _outside(module, root)
     if not (spec.origin or "").endswith(".py"):
         raise SpecRefused(f"module {module!r} must be a .py file under the project root")
 
@@ -271,16 +363,12 @@ def resolve_graph(spec: str, settings: ServerSettings) -> Any:
 
     Never calls the attribute: unlike the CLI's ``load_graph``, a factory function
     is refused rather than run, because the spec may come from an untrusted model.
+    Project modules are imported in-process here, so the server only calls this for
+    them inside the worker subprocess.
     """
-    module, attr = _parse_spec(spec)
-    name = _bundled_name(module)
-    if name is not None:
-        mod = _load_bundled(name)
-    elif settings.examples_only:
-        raise SpecRefused(
-            f"this server runs in examples-only mode and only loads the bundled examples "
-            f"(see list_examples); refused {spec!r}"
-        )
+    kind, module, attr = classify_spec(spec, settings)
+    if kind == "bundled":
+        mod = _load_bundled(_bundled_name(module) or "")
     else:
         root = settings.project_root
         if str(root) not in sys.path:
@@ -317,42 +405,83 @@ def resolve_path(path: str, settings: ServerSettings) -> Path:
     return resolved
 
 
-# --- spend ------------------------------------------------------------------
+# --- spend: one pool per run -------------------------------------------------------
 
 
-def per_client_cap(provider: str, max_usd: float | None, *, n_clients: int) -> float:
-    """Split a TOTAL spend cap across the budgeted clients a run creates.
+def run_cap(provider: str, max_usd: float | None) -> float:
+    """The TOTAL spend cap for one tool run.
 
-    ``bench`` makes 2 clients (separate, compiled) and ``route`` makes 5; the CLI's
-    ``--max-usd`` applies to each one. Here ``max_usd`` is the total for the run,
-    and for a paid provider it is also capped by ``AGENTFOLD_MAX_USD`` when set.
+    For a paid provider ``max_usd`` is required and is further capped by
+    ``AGENTFOLD_MAX_USD`` when that is set. FakeLLM spend is synthetic, so it gets
+    a roomy default.
     """
     if provider not in PROVIDERS:
         raise SpecRefused(f"provider must be one of {list(PROVIDERS)}, got {provider!r}")
     if provider == "fake":
-        total = max_usd if max_usd is not None and max_usd > 0 else FAKE_DEFAULT_USD
-    else:
-        if max_usd is None or max_usd <= 0:
-            raise SpecRefused(
-                f"max_usd (> 0) is required for provider {provider!r}: it is the total "
-                "spend cap for this run"
-            )
-        total = max_usd
-        env = os.environ.get("AGENTFOLD_MAX_USD")
-        if env:
-            total = min(total, float(env))
-    return total / n_clients
+        return max_usd if max_usd is not None and max_usd > 0 else FAKE_DEFAULT_USD
+    if max_usd is None or max_usd <= 0:
+        raise SpecRefused(
+            f"max_usd (> 0) is required for provider {provider!r}: it is the total "
+            "spend cap for this run"
+        )
+    env = os.environ.get("AGENTFOLD_MAX_USD")
+    return min(max_usd, float(env)) if env else max_usd
 
 
-def _client_factory(provider: str, cap: float, settings: ServerSettings) -> Callable[[], Any]:
-    from agentfold.llm.client import BudgetedClient
+class SpendPool:
+    """A spend cap shared by every budgeted client in one run.
 
+    ``bench`` creates 2 clients and ``route`` creates 5, and their costs differ a lot
+    (the full tier costs far more than the cheap one). Splitting a total cap evenly
+    would stop the expensive client early while the rest of the budget sits unused,
+    so the clients draw on one pool instead.
+    """
+
+    def __init__(self, total_usd: float) -> None:
+        self.total_usd = total_usd
+        self.spent_usd = 0.0
+        self._lock = threading.Lock()
+
+    def add(self, usd: float) -> None:
+        with self._lock:
+            self.spent_usd += usd
+
+
+class PooledClient(BudgetedClient):
+    """A :class:`BudgetedClient` that also draws on a shared :class:`SpendPool`.
+
+    Same semantics as the client's own cap: never START a call once the pool is
+    spent, and raise ``BudgetExceeded`` the moment a completed call pushes it over.
+    """
+
+    def __init__(self, provider: Any, pool: SpendPool, **kwargs: Any) -> None:
+        super().__init__(provider, max_usd=pool.total_usd, **kwargs)
+        self.pool = pool
+
+    def call(self, **kwargs: Any) -> Any:
+        if self.pool.spent_usd >= self.pool.total_usd:
+            raise BudgetExceeded(self.pool.spent_usd, self.pool.total_usd,
+                                 "run budget reached before call")
+        before = self.spent_usd
+        try:
+            resp = super().call(**kwargs)
+        finally:
+            self.pool.add(self.spent_usd - before)
+        if self.pool.spent_usd > self.pool.total_usd:
+            raise BudgetExceeded(self.pool.spent_usd, self.pool.total_usd,
+                                 "run budget exceeded by last call")
+        return resp
+
+
+def _client_factory(
+    provider: str, pool: SpendPool, settings: ServerSettings
+) -> Callable[[], Any]:
     ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     log_path = settings.log_dir / f"mcp-{ts}.jsonl"
     if provider == "fake":
         from agentfold.llm.fake import FakeLLM
 
-        return lambda: BudgetedClient(FakeLLM(), max_usd=cap, log_path=log_path)
+        return lambda: PooledClient(FakeLLM(), pool, log_path=log_path)
     if not os.environ.get("ANTHROPIC_API_KEY"):
         raise SpecRefused(
             "ANTHROPIC_API_KEY is not set in the MCP server's environment. Keys are "
@@ -360,10 +489,40 @@ def _client_factory(provider: str, cap: float, settings: ServerSettings) -> Call
         )
     from agentfold.llm.anthropic import AnthropicProvider
 
-    return lambda: BudgetedClient(AnthropicProvider(), max_usd=cap, log_path=log_path)
+    return lambda: PooledClient(AnthropicProvider(), pool, log_path=log_path)
 
 
-# --- tool implementations (plain functions; the MCP layer wraps them) ---------
+# --- argument validation (cheap, never imports user code) ------------------------------
+
+
+def _validate(
+    tool: str, settings: ServerSettings, kind: str, kw: dict[str, Any]
+) -> dict[str, Any]:
+    """Check every non-spec argument; return resolved paths and the run cap."""
+    out: dict[str, Any] = {}
+    if tool == "analyze_workflow":
+        if kw.get("trace_inputs") and kind == "project" and not settings.allow_trace:
+            raise SpecRefused(
+                "trace_inputs runs your graph's own node functions, so it is off by "
+                "default; start agentfold-mcp with --allow-trace to enable it"
+            )
+        if kw.get("measurement_path"):
+            out["measurement"] = resolve_path(kw["measurement_path"], settings)
+        return out
+    metric = kw.get("metric", "none")
+    if metric not in METRICS:
+        raise SpecRefused(f"metric must be one of {list(METRICS)}, got {metric!r}")
+    out["cap"] = run_cap(kw.get("provider", "fake"), kw.get("max_usd"))
+    if kw.get("dataset_path"):
+        out["dataset"] = resolve_path(kw["dataset_path"], settings)
+    elif tool == "route_report":
+        raise SpecRefused("dataset_path is required")
+    elif kind == "project":
+        raise SpecRefused("dataset_path is required for your own graphs")
+    return out
+
+
+# --- tool implementations (plain functions; the MCP layer wraps them) ---------------
 
 
 def _workflow(spec: str, settings: ServerSettings) -> Any:
@@ -393,11 +552,15 @@ def analyze_impl(
 ) -> dict[str, Any]:
     from agentfold.analyze import analyze_graph, estimate_cost
 
+    kind = classify_spec(spec, settings)[0]
+    checked = _validate("analyze_workflow", settings, kind, {
+        "trace_inputs": trace_inputs, "measurement_path": measurement_path,
+    })
     graph = resolve_graph(spec, settings)
     report = analyze_graph(graph, trace_inputs=trace_inputs)
-    if measurement_path and report.workflow is not None:
+    if "measurement" in checked and report.workflow is not None:
         try:
-            m = json.loads(resolve_path(measurement_path, settings).read_text(encoding="utf-8"))
+            m = json.loads(checked["measurement"].read_text(encoding="utf-8"))
             model = m.get("model") or (sorted(
                 {n.model for n in report.workflow.nodes.values() if n.model}
             ) or [""])[0]
@@ -438,27 +601,30 @@ def bench_impl(
     from agentfold.bench.eval import bench
     from agentfold.bench.metrics import BUILTINS, load_dataset
 
-    if metric not in METRICS:
-        raise SpecRefused(f"metric must be one of {list(METRICS)}, got {metric!r}")
-    cap = per_client_cap(provider, max_usd, n_clients=2)
+    kind = classify_spec(spec, settings)[0]
+    checked = _validate("bench_workflow", settings, kind, {
+        "metric": metric, "provider": provider, "max_usd": max_usd,
+        "dataset_path": dataset_path,
+    })
     workflow = _workflow(spec, settings)
-    if dataset_path:
-        dataset = load_dataset(resolve_path(dataset_path, settings))
+    if "dataset" in checked:
+        dataset = load_dataset(checked["dataset"])
     else:
         dataset = _bundled_inputs(spec)
     resolved = _resolve_model(workflow, model, default_model)
     if not resolved:
         raise SpecRefused("could not determine the model; pass model or default_model")
+    pool = SpendPool(checked["cap"])
     result = bench(
         workflow, dataset,
-        make_client=_client_factory(provider, cap, settings),
+        make_client=_client_factory(provider, pool, settings),
         model=resolved, metric=BUILTINS[metric](reference_key), trials=trials,
         max_quality_drop=max_quality_drop, default_model=default_model, prices=PRICES,
     )
     out = result.as_dict()
     out.update({
         "spec": spec, "model": resolved, "provider": provider,
-        "max_usd_total": cap * 2,
+        "max_usd_total": pool.total_usd, "spent_usd": round(pool.spent_usd, 8),
         "text": _render_bench(result, spec, resolved),
     })
     return out
@@ -479,11 +645,13 @@ def route_impl(
     from agentfold.bench.metrics import BUILTINS, load_dataset
     from agentfold.route.run import route_report
 
-    if metric not in METRICS:
-        raise SpecRefused(f"metric must be one of {list(METRICS)}, got {metric!r}")
-    cap = per_client_cap(provider, max_usd, n_clients=5)
+    kind = classify_spec(spec, settings)[0]
+    checked = _validate("route_report", settings, kind, {
+        "metric": metric, "provider": provider, "max_usd": max_usd,
+        "dataset_path": dataset_path,
+    })
     workflow = _workflow(spec, settings)
-    examples = load_dataset(resolve_path(dataset_path, settings))
+    examples = load_dataset(checked["dataset"])
     missing = [i for i, ex in enumerate(examples) if "question" not in ex]
     if missing:
         raise SpecRefused(
@@ -491,14 +659,15 @@ def route_impl(
             '(each needs {"question", "answer", "kind"})'
         )
     compile_m = compile_model or full_model
+    pool = SpendPool(checked["cap"])
     rep = route_report(
-        workflow, examples, make_client=_client_factory(provider, cap, settings),
+        workflow, examples, make_client=_client_factory(provider, pool, settings),
         cheap_model=cheap_model, full_model=full_model, compile_model=compile_m,
         metric=BUILTINS[metric](reference_key), default_model=compile_m, prices=PRICES,
     )
     rep.update({
-        "spec": spec, "provider": provider, "max_usd_total": cap * 5,
-        "text": _render_route(rep, spec),
+        "spec": spec, "provider": provider, "max_usd_total": pool.total_usd,
+        "spent_usd": round(pool.spent_usd, 8), "text": _render_route(rep, spec),
     })
     return rep
 
@@ -544,10 +713,116 @@ def list_examples_impl(settings: ServerSettings) -> dict[str, Any]:
     }
 
 
+# Tools that load a graph; project graphs run in the worker subprocess.
+GRAPH_TOOLS: dict[str, Callable[..., dict[str, Any]]] = {
+    "analyze_workflow": analyze_impl,
+    "bench_workflow": bench_impl,
+    "route_report": route_impl,
+}
+
+
+# --- the worker subprocess ------------------------------------------------------------
+
+
+def run_request(request: dict[str, Any]) -> dict[str, Any]:
+    """Run one graph tool call and describe the outcome as JSON (the worker's job).
+
+    Never raises: even ``SystemExit`` from a user's module becomes an error reply.
+    """
+    tool = request.get("tool", "")
+    try:
+        settings = ServerSettings.from_dict(request["settings"])
+        result = GRAPH_TOOLS[tool](settings, **request["kwargs"])
+        return {"ok": True, "result": result}
+    except SpecRefused as e:
+        return {"ok": False, "message": str(e)}
+    except BudgetExceeded as e:
+        return {"ok": False, "message": f"budget exceeded during {tool}: {e}"}
+    except SystemExit as e:
+        return {"ok": False, "message": (
+            f"your code called sys.exit({e.code!r}) while {tool} was loading or running "
+            "the graph; the server is unaffected"
+        )}
+    except BaseException as e:  # noqa: BLE001 - the worker must always reply
+        return {"ok": False, "message": f"{tool} failed: {type(e).__name__}: {e}"}
+
+
+def _kill(proc: subprocess.Popen[bytes]) -> None:
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:  # pragma: no cover - Windows
+            proc.kill()
+    except (ProcessLookupError, PermissionError):  # pragma: no cover - already gone
+        pass
+
+
+def run_in_worker(tool: str, settings: ServerSettings, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Run a graph tool in a fresh subprocess with ``settings.timeout_s``.
+
+    A crash, ``sys.exit``, ``os._exit`` or hang in the user's code costs this one
+    call. ``-P`` keeps the working directory off ``sys.path`` (the worker adds the
+    project root itself, after its checks), and the worker sends its reply on a
+    private copy of stdout so prints from user code cannot corrupt it.
+    """
+    pkg_parent = str(Path(agentfold.__file__).resolve().parent.parent)
+    env = dict(os.environ)
+    env["PYTHONPATH"] = pkg_parent + (os.pathsep + env["PYTHONPATH"]
+                                      if env.get("PYTHONPATH") else "")
+    request = json.dumps({"tool": tool, "settings": settings.to_dict(), "kwargs": kwargs})
+    proc = subprocess.Popen(
+        [sys.executable, "-P", "-m", "agentfold._mcp_worker"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        cwd=str(settings.project_root), env=env, start_new_session=(os.name == "posix"),
+    )
+    try:
+        out, err = proc.communicate(request.encode("utf-8"), timeout=settings.timeout_s)
+    except subprocess.TimeoutExpired:
+        _kill(proc)
+        proc.communicate()
+        raise WorkerFailure(
+            f"{tool} timed out after {settings.timeout_s:g}s and was stopped; start "
+            "agentfold-mcp with a larger --timeout for long runs"
+        ) from None
+    if out.strip():
+        try:
+            reply = json.loads(out)
+        except json.JSONDecodeError:
+            reply = None
+        if isinstance(reply, dict):
+            if reply.get("ok"):
+                return dict(reply["result"])
+            raise WorkerFailure(str(reply.get("message", f"{tool} failed")))
+    last = next((ln for ln in reversed(err.decode("utf-8", "replace").splitlines())
+                 if ln.strip()), "")
+    raise WorkerFailure(
+        f"the process running your graph exited with code {proc.returncode} before "
+        f"{tool} returned a result" + (f" (last output: {last[:300]})" if last else "")
+    )
+
+
+def dispatch(tool: str, settings: ServerSettings, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Validate cheaply in-process, then run bundled examples here and project
+    graphs in the worker subprocess."""
+    kind = classify_spec(kwargs["spec"], settings)[0]
+    _validate(tool, settings, kind, kwargs)
+    if kind == "bundled":
+        return GRAPH_TOOLS[tool](settings, **kwargs)
+    return run_in_worker(tool, settings, kwargs)
+
+
 # --- the MCP server -----------------------------------------------------------
 
 
-def build_server(project_root: str | os.PathLike[str] = ".", *, examples_only: bool = False) -> Any:
+def build_server(
+    project_root: str | os.PathLike[str] = ".",
+    *,
+    examples_only: bool = False,
+    allow: tuple[str, ...] | list[str] = (),
+    allow_trace: bool = False,
+    runs_dir: str | os.PathLike[str] | None = None,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+) -> Any:
     """Build the MCP server. Raises :class:`MissingExtra` without the ``mcp`` extra."""
     try:
         from mcp.server import MCPServer
@@ -557,9 +832,11 @@ def build_server(project_root: str | os.PathLike[str] = ".", *, examples_only: b
     except ImportError as e:
         raise MissingExtra(INSTALL_HINT) from e
 
-    from agentfold.llm.types import BudgetExceeded
-
-    settings = ServerSettings(Path(project_root), examples_only=examples_only)
+    settings = ServerSettings(
+        Path(project_root), examples_only=examples_only, allow=tuple(allow),
+        allow_trace=allow_trace, runs_dir=None if runs_dir is None else Path(runs_dir),
+        timeout_s=timeout_s,
+    )
     server = MCPServer(
         "agentfold", instructions=_INSTRUCTIONS, version=agentfold.__version__,
     )
@@ -567,15 +844,22 @@ def build_server(project_root: str | os.PathLike[str] = ".", *, examples_only: b
     def guard(fn: Callable[[], dict[str, Any]], what: str) -> dict[str, Any]:
         try:
             return fn()
-        except SpecRefused as e:
+        except (SpecRefused, WorkerFailure) as e:
             raise ToolError(str(e)) from e
         except BudgetExceeded as e:
             raise ToolError(f"budget exceeded during {what}: {e}") from e
-        except (OSError, ValueError, KeyError, TypeError, ImportError) as e:
+        except SystemExit as e:
+            raise ToolError(f"{what} failed: sys.exit({e.code!r}) was called") from e
+        except Exception as e:  # noqa: BLE001 - always tell the client why
             raise ToolError(f"{what} failed: {type(e).__name__}: {e}") from e
 
+    def graph_tool(tool: str, **kwargs: Any) -> dict[str, Any]:
+        return guard(lambda: dispatch(tool, settings, kwargs), tool)
+
+    # Loading a graph imports (and, with trace_inputs, runs) the user's code, so the
+    # graph tools are NOT read-only, whatever the analysis itself does.
+    runs_code = ToolAnnotations(read_only_hint=False, open_world_hint=True)
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
-    runs = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True)
 
     Spec = Annotated[str, Field(
         description="Graph to load, as 'module.path:attr' naming a compiled LangGraph graph "
@@ -587,17 +871,18 @@ def build_server(project_root: str | os.PathLike[str] = ".", *, examples_only: b
         "calls; needs max_usd and ANTHROPIC_API_KEY in the server's environment)."
     )]
     MaxUsd = Annotated[float | None, Field(
-        description="Total spend cap in USD for this run. Required when provider is not "
-        "'fake'; also capped by AGENTFOLD_MAX_USD when that is set."
+        description="Total spend cap in USD for this run, shared by all its model calls. "
+        "Required when provider is not 'fake'; also capped by AGENTFOLD_MAX_USD."
     )]
     Metric = Annotated[str, Field(description="Quality metric: 'exact', 'contains' or 'none'.")]
 
-    @server.tool(annotations=read_only)
+    @server.tool(annotations=runs_code)
     def analyze_workflow(
         spec: Spec,
         trace_inputs: Annotated[list[Any] | None, Field(
             description="Optional inputs to trace, to resolve dynamic router targets. "
-            "Tracing runs your graph's own node functions."
+            "Tracing runs your graph's own node functions, so for your own graphs it "
+            "needs the server flag --allow-trace."
         )] = None,
         measurement_path: Annotated[str | None, Field(
             description="Optional JSON file under the project root with measured "
@@ -609,12 +894,12 @@ def build_server(project_root: str | os.PathLike[str] = ".", *, examples_only: b
         Returns the verdict (compilable / partial / not_compilable), findings mapped to
         Proposition 1, the nodes that must fall back to separate calls, the models, and a
         cost estimate only when a measurement is supplied (savings are never estimated
-        without data).
+        without data). Loading the graph imports its module.
         """
-        return guard(lambda: analyze_impl(settings, spec, trace_inputs, measurement_path),
-                     "analyze")
+        return graph_tool("analyze_workflow", spec=spec, trace_inputs=trace_inputs,
+                          measurement_path=measurement_path)
 
-    @server.tool(annotations=runs)
+    @server.tool(annotations=runs_code)
     def bench_workflow(
         spec: Spec,
         dataset_path: Annotated[str | None, Field(
@@ -639,12 +924,14 @@ def build_server(project_root: str | os.PathLike[str] = ".", *, examples_only: b
         total-cost saving, and a regression gate that fails if quality drops by more than
         max_quality_drop. With provider 'fake' the numbers exercise the pipeline only.
         """
-        return guard(lambda: bench_impl(
-            settings, spec, dataset_path, provider, model, default_model, metric,
-            reference_key, trials, max_quality_drop, max_usd,
-        ), "bench")
+        return graph_tool(
+            "bench_workflow", spec=spec, dataset_path=dataset_path, provider=provider,
+            model=model, default_model=default_model, metric=metric,
+            reference_key=reference_key, trials=trials, max_quality_drop=max_quality_drop,
+            max_usd=max_usd,
+        )
 
-    @server.tool(annotations=runs)
+    @server.tool(annotations=runs_code)
     def route_report(
         spec: Spec,
         dataset_path: Annotated[str, Field(
@@ -667,10 +954,11 @@ def build_server(project_root: str | os.PathLike[str] = ".", *, examples_only: b
         always-full and the oracle, each with quality and cost, plus the route quality
         gate. Compile: separate vs compiled. The stacked saving is illustrative.
         """
-        return guard(lambda: route_impl(
-            settings, spec, dataset_path, provider, cheap_model, full_model,
-            compile_model, metric, reference_key, max_usd,
-        ), "route")
+        return graph_tool(
+            "route_report", spec=spec, dataset_path=dataset_path, provider=provider,
+            cheap_model=cheap_model, full_model=full_model, compile_model=compile_model,
+            metric=metric, reference_key=reference_key, max_usd=max_usd,
+        )
 
     @server.tool(annotations=read_only)
     def gateway_savings(
@@ -717,21 +1005,47 @@ def build_parser() -> argparse.ArgumentParser:
         "--project-root", default=".",
         help="only graphs and files under this directory can be loaded (default: cwd)",
     )
+    p.add_argument(
+        "--allow", action="append", default=[], metavar="MODULE_PREFIX",
+        help="only load project graphs from these module prefixes (repeatable), "
+        "e.g. --allow myapp.graphs",
+    )
+    p.add_argument(
+        "--allow-trace", action="store_true",
+        help="let analyze_workflow's trace_inputs run your graph's own node functions",
+    )
+    p.add_argument(
+        "--timeout", type=float, default=DEFAULT_TIMEOUT_S, metavar="SECONDS",
+        help=f"stop a tool call on your own graph after this long (default {DEFAULT_TIMEOUT_S:g})",
+    )
+    p.add_argument(
+        "--runs-dir", default=None,
+        help="where run logs go (default: <project-root>/runs)",
+    )
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     root = Path(args.project_root).expanduser()
     if not root.is_dir():
         print(f"agentfold-mcp: error: --project-root {root} is not a directory",
               file=sys.stderr)
         return 2
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
     try:
-        server = build_server(root)
+        server = build_server(
+            root, allow=args.allow, allow_trace=args.allow_trace,
+            runs_dir=args.runs_dir, timeout_s=args.timeout,
+        )
     except MissingExtra:
         print(f"agentfold-mcp: error: {INSTALL_HINT}", file=sys.stderr)
         return 1
+    except ValueError as e:
+        print(f"agentfold-mcp: error: {e}", file=sys.stderr)
+        return 2
     server.run()
     return 0
 

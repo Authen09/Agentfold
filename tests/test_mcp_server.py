@@ -8,6 +8,7 @@ those extras are absent, so the suite stays green on a base install.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import re
 import sys
@@ -319,16 +320,53 @@ def test_bench_rejects_unknown_provider_and_metric(project: Path) -> None:
     assert _call(server, "bench_workflow", {**base, "metric": "bleu"}).is_error
 
 
-def test_budget_split_respects_env_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_cap_respects_env_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AGENTFOLD_MAX_USD", "0.50")
-    assert mcp_server.per_client_cap("anthropic", 2.0, n_clients=2) == pytest.approx(0.25)
-    assert mcp_server.per_client_cap("anthropic", 0.2, n_clients=2) == pytest.approx(0.10)
+    assert mcp_server.run_cap("anthropic", 2.0) == pytest.approx(0.50)
+    assert mcp_server.run_cap("anthropic", 0.2) == pytest.approx(0.20)
     with pytest.raises(mcp_server.SpecRefused, match="max_usd"):
-        mcp_server.per_client_cap("anthropic", None, n_clients=2)
+        mcp_server.run_cap("anthropic", None)
     with pytest.raises(mcp_server.SpecRefused, match="max_usd"):
-        mcp_server.per_client_cap("anthropic", 0.0, n_clients=2)
+        mcp_server.run_cap("anthropic", 0.0)
+    with pytest.raises(mcp_server.SpecRefused, match="provider"):
+        mcp_server.run_cap("openai", 1.0)
     # FakeLLM spend is synthetic, so it gets a roomy default cap.
-    assert mcp_server.per_client_cap("fake", None, n_clients=5) > 1.0
+    assert mcp_server.run_cap("fake", None) > 1.0
+
+
+def test_spend_pool_is_shared_across_clients(tmp_path: Path) -> None:
+    """One run's clients draw on one cap: once client A spends it, client B may not
+    start a call, even though B itself has spent nothing."""
+    from agentfold.llm.fake import FakeLLM
+    from agentfold.llm.types import BudgetExceeded
+
+    pool = mcp_server.SpendPool(1e-9)
+    a = mcp_server.PooledClient(FakeLLM(), pool, log_path=tmp_path / "a.jsonl")
+    b = mcp_server.PooledClient(FakeLLM(), pool, log_path=tmp_path / "b.jsonl")
+    msg = [{"role": "user", "content": "hello"}]
+    with pytest.raises(BudgetExceeded):  # the first call completes, then trips the pool
+        a.call(model="claude-haiku-5-5", messages=msg)
+    assert pool.spent_usd > 0 and a.n_calls == 1
+    with pytest.raises(BudgetExceeded):
+        b.call(model="claude-haiku-5-5", messages=msg)
+    assert b.n_calls == 0, "a spent pool must stop the next call before it starts"
+
+
+def test_spend_pool_lets_one_client_use_the_whole_budget(tmp_path: Path) -> None:
+    """The fix for the even split: an expensive client may use most of the total."""
+    from agentfold.llm.fake import FakeLLM
+    from agentfold.llm.types import BudgetExceeded
+
+    total = 0.01
+    pool = mcp_server.SpendPool(total)
+    clients = [mcp_server.PooledClient(FakeLLM(), pool, log_path=tmp_path / f"{i}.jsonl")
+               for i in range(5)]
+    msg = [{"role": "user", "content": "x " * 2000}]
+    with pytest.raises(BudgetExceeded):
+        for _ in range(10_000):  # one expensive client keeps calling until the pool is spent
+            clients[1].call(model="claude-sonnet-5-5", messages=msg)
+    assert clients[1].spent_usd > total * 0.9, "one client could use (almost) the whole total"
+    assert all(c.n_calls == 0 for i, c in enumerate(clients) if i != 1)
 
 
 # --- route_report ----------------------------------------------------------------------
@@ -419,3 +457,205 @@ def test_stdio_subprocess_lists_and_calls_tools(tmp_path: Path) -> None:
     names, res = asyncio.run(go())
     assert names == TOOLS
     assert _data(res)["verdict"] == "compilable"
+
+
+# --- Phase 1.1: worker isolation, tracing, --allow, annotations -----------------
+
+
+def _write_module(project: Path, name: str, src: str) -> str:
+    (project / f"{name}.py").write_text(src)
+    return name
+
+
+@needs_mcp
+def test_sys_exit_in_user_module_does_not_kill_server(project: Path) -> None:
+    exiter = _write_module(project, f"exiter_{uuid.uuid4().hex[:6]}", "import sys\nsys.exit(3)\n")
+    server = mcp_server.build_server(project)
+
+    async def go(c: Any) -> tuple[Any, Any]:
+        first = await c.call_tool("analyze_workflow", {"spec": f"{exiter}:graph"})
+        second = await c.call_tool("list_examples", {})
+        return first, second
+
+    first, second = _run(server, go)
+    assert first.is_error and "sys.exit(3)" in _text(first)
+    assert not second.is_error, "the server keeps answering after the user's sys.exit"
+
+
+@needs_mcp
+def test_hard_exit_in_user_module_is_reported(project: Path) -> None:
+    hard = _write_module(project, f"hard_{uuid.uuid4().hex[:6]}", "import os\nos._exit(7)\n")
+    res = _call(mcp_server.build_server(project), "analyze_workflow", {"spec": f"{hard}:graph"})
+    assert res.is_error and "exited with code 7" in _text(res)
+
+
+@needs_mcp
+def test_user_exception_reason_reaches_the_client(project: Path) -> None:
+    raiser = _write_module(project, f"raiser_{uuid.uuid4().hex[:6]}",
+                           "raise RuntimeError('boom from user code')\n")
+    res = _call(mcp_server.build_server(project), "analyze_workflow",
+                {"spec": f"{raiser}:graph"})
+    assert res.is_error and "RuntimeError: boom from user code" in _text(res)
+
+
+@needs_mcp
+def test_hanging_user_module_times_out(project: Path) -> None:
+    import time
+
+    hang = _write_module(project, f"hang_{uuid.uuid4().hex[:6]}",
+                         "import time\ntime.sleep(60)\n")
+    server = mcp_server.build_server(project, timeout_s=2)
+    t0 = time.monotonic()
+    res = _call(server, "analyze_workflow", {"spec": f"{hang}:graph"})
+    assert res.is_error and "timed out after 2s" in _text(res)
+    assert time.monotonic() - t0 < 20
+
+
+@needs_mcp
+def test_prints_in_user_code_do_not_corrupt_results(project: Path) -> None:
+    graph_py = project / _pkg(project) / "graph.py"
+    graph_py.write_text("print('noise on stdout')\n" + graph_py.read_text())
+    out = _data(_call(mcp_server.build_server(project), "analyze_workflow",
+                      {"spec": f"{_pkg(project)}.graph:graph"}))
+    assert out["verdict"] == "compilable"
+
+
+@needs_mcp
+def test_edits_are_seen_without_restarting(project: Path) -> None:
+    server = mcp_server.build_server(project)
+    spec = f"{_pkg(project)}.graph:graph"
+    graph_py = project / _pkg(project) / "graph.py"
+
+    async def go(c: Any) -> tuple[Any, Any]:
+        before = await c.call_tool("analyze_workflow", {"spec": spec})
+        graph_py.write_text(graph_py.read_text().replace(
+            'g.add_edge("b", END)',
+            'g.add_node("c", step, metadata={"model": "claude-haiku-5-5"})\n'
+            '    g.add_edge("b", "c")\n    g.add_edge("c", END)',
+        ))
+        after = await c.call_tool("analyze_workflow", {"spec": spec})
+        return before, after
+
+    before, after = _run(server, go)
+    assert _data(before)["workflow"]["nodes"] == ["a", "b"]
+    assert _data(after)["workflow"]["nodes"] == ["a", "b", "c"]
+
+
+@needs_mcp
+def test_server_process_never_imports_user_graphs(project: Path) -> None:
+    pkg = _pkg(project)
+    _data(_call(mcp_server.build_server(project), "analyze_workflow",
+                {"spec": f"{pkg}.graph:graph"}))
+    assert not any(m == pkg or m.startswith(pkg + ".") for m in sys.modules)
+    assert str(project) not in sys.path
+
+
+@needs_mcp
+def test_trace_inputs_needs_allow_trace_for_own_graphs(project: Path) -> None:
+    spec = f"{_pkg(project)}.graph:graph"
+    args = {"spec": spec, "trace_inputs": [{"topic": "x"}]}
+    res = _call(mcp_server.build_server(project), "analyze_workflow", args)
+    assert res.is_error and "--allow-trace" in _text(res)
+    ok = _data(_call(mcp_server.build_server(project, allow_trace=True),
+                     "analyze_workflow", args))
+    assert ok["verdict"] == "compilable"
+    # The bundled examples are ours, so tracing them needs no flag.
+    bundled = _data(_call(mcp_server.build_server(project), "analyze_workflow", {
+        "spec": "examples.graphs.dynamic_router:graph", "trace_inputs": [{"n": 0}, {"n": 1}],
+    }))
+    assert bundled["verdict"] in {"compilable", "partial"}
+
+
+@needs_mcp
+def test_allow_list_narrows_project_modules(project: Path) -> None:
+    pkg = _pkg(project)
+    spec = f"{pkg}.graph:graph"
+    res = _call(mcp_server.build_server(project, allow=["somethingelse"]),
+                "analyze_workflow", {"spec": spec})
+    assert res.is_error and "--allow list" in _text(res)
+    ok = _call(mcp_server.build_server(project, allow=[pkg]), "analyze_workflow", {"spec": spec})
+    assert _data(ok)["verdict"] == "compilable"
+    # Bundled examples stay reachable under an --allow list.
+    assert not _call(mcp_server.build_server(project, allow=[pkg]), "analyze_workflow",
+                     {"spec": "examples.graphs.linear:graph"}).is_error
+
+
+def test_allow_list_rejects_malformed_prefix(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="--allow"):
+        mcp_server.ServerSettings(project_root=tmp_path, allow=("../evil",))
+
+
+@needs_mcp
+def test_tools_that_load_graphs_are_not_marked_read_only(project: Path) -> None:
+    listed = _run(mcp_server.build_server(project), lambda c: c.list_tools())
+    hints = {t.name: t.annotations.read_only_hint for t in listed.tools}
+    assert hints == {
+        "analyze_workflow": False, "bench_workflow": False, "route_report": False,
+        "gateway_savings": True, "list_examples": True,
+    }
+
+
+def test_symlink_out_of_project_root_is_refused(project: Path, tmp_path_factory: Any) -> None:
+    outside = tmp_path_factory.mktemp("outside_target")
+    (outside / "target.py").write_text("graph = 1\n")
+    (outside / "data.jsonl").write_text('{"input": 1}\n')
+    (project / "linked.py").symlink_to(outside / "target.py")
+    (project / "linked.jsonl").symlink_to(outside / "data.jsonl")
+    settings = mcp_server.ServerSettings(project_root=project)
+    with pytest.raises(mcp_server.SpecRefused, match="outside the project root"):
+        mcp_server.classify_spec("linked:graph", settings)
+    with pytest.raises(mcp_server.SpecRefused, match="outside the project root"):
+        mcp_server.resolve_path("linked.jsonl", settings)
+
+
+def test_module_already_imported_from_elsewhere_is_refused(
+    project: Path, tmp_path_factory: Any
+) -> None:
+    """If a same-named module was already imported from outside the root, importing
+    the spec would silently return that one, so the worker-side check refuses."""
+    name = f"twin_{uuid.uuid4().hex[:6]}"
+    outside = tmp_path_factory.mktemp("twin")
+    (outside / f"{name}.py").write_text("graph = 1\n")
+    (project / f"{name}.py").write_text("graph = 2\n")
+    sys.path.insert(0, str(outside))
+    importlib.import_module(name)
+    with pytest.raises(mcp_server.SpecRefused, match="outside the project root"):
+        mcp_server._check_project_module(name, project.resolve())
+
+
+@needs_mcp
+def test_measurement_missing_compiled_is_explained(project: Path) -> None:
+    (project / "bad_measure.json").write_text(json.dumps({"separate": {}}))
+    res = _call(mcp_server.build_server(project), "analyze_workflow", {
+        "spec": "examples.graphs.linear:graph", "measurement_path": "bad_measure.json",
+    })
+    assert res.is_error and "'compiled'" in _text(res)
+
+
+@needs_mcp
+def test_paid_provider_without_key_is_refused_before_any_call(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    res = _call(mcp_server.build_server(project), "bench_workflow", {
+        "spec": "examples.graphs.linear:graph", "provider": "anthropic", "max_usd": 0.01,
+    })
+    assert res.is_error and "ANTHROPIC_API_KEY is not set" in _text(res)
+
+
+@needs_mcp
+def test_route_spend_stays_inside_the_run_cap(project: Path) -> None:
+    out = _data(_call(mcp_server.build_server(project), "route_report", {
+        "spec": f"{_pkg(project)}.graph:graph", "dataset_path": "qa.jsonl", "max_usd": 50.0,
+    }))
+    assert out["max_usd_total"] == 50.0
+    assert 0 < out["spent_usd"] <= 50.0
+
+
+@needs_mcp
+def test_runs_dir_flag_moves_the_run_logs(project: Path, tmp_path_factory: Any) -> None:
+    runs = tmp_path_factory.mktemp("runs_elsewhere")
+    server = mcp_server.build_server(project, runs_dir=runs)
+    _data(_call(server, "bench_workflow", {"spec": "examples.graphs.linear:graph"}))
+    assert list(runs.glob("mcp-*.jsonl"))
+    assert not (project / "runs").exists()
