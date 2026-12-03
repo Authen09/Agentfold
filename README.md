@@ -262,9 +262,16 @@ Give it this command and arguments; most clients use the same `mcpServers` shape
 
 **Keys and spend.** The default provider is the offline `fake`, which costs
 nothing. A real run needs `provider="anthropic"` plus a `max_usd` (the total for
-that run, also capped by `AGENTFOLD_MAX_USD`), and `ANTHROPIC_API_KEY` in the
-server's environment. No tool accepts a key as an argument. Don't put keys in a
-config file you commit, such as a shared `.mcp.json`.
+that run, shared by all its model calls and also capped by `AGENTFOLD_MAX_USD`),
+and `ANTHROPIC_API_KEY` in the server's environment. No tool accepts a key as an
+argument.
+
+Many MCP clients start the server with only a few environment variables (`PATH`,
+`HOME` and similar), so a key exported in your shell may not reach it. Give the key
+to the server through the client's own `env` setting, for example
+`claude mcp add --env ANTHROPIC_API_KEY=... --transport stdio agentfold -- ...`
+or an `"env"` block like the one above. Don't put keys in a config file you
+commit, such as a shared `.mcp.json`.
 
 ### What the server will and won't do
 
