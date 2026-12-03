@@ -46,6 +46,9 @@ eval = ["datasets>=2.19"]
 # budget) has no extra deps, and the app test importorskips fastapi so the suite
 # stays green without this extra.
 gateway = ["fastapi>=0.110", "uvicorn>=0.30"]
+# The MCP server (agentfold/mcp_server.py, `agentfold-mcp`): official MCP Python SDK v2.
+# Note: gradio[mcp] pins mcp<2, so this extra cannot share an env with gradio[mcp].
+mcp = ["mcp>=2.3,<3"]
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
@@ -58,10 +61,13 @@ dev = [
     "httpx>=0.27",
     # OpenAI-compatible provider plumbing test builds a real SDK client (no network).
     "openai>=1.40",
+    # MCP server tests (in-process Client). importorskipped when absent.
+    "mcp>=2.3,<3",
 ]
 
 [project.scripts]
 agentfold = "agentfold.cli:main"
+agentfold-mcp = "agentfold.mcp_server:main"
 
 [tool.hatch.version]
 # Single source of truth: agentfold/__init__.py __version__
@@ -73,6 +79,12 @@ only-include = ["agentfold", "examples", "README.md", "LICENSE", "pyproject.toml
 
 [tool.hatch.build.targets.wheel]
 packages = ["agentfold"]
+
+# Ship the example graphs inside the wheel as `agentfold._examples` so the MCP
+# server, Colab and the Space can reach them after `pip install agentfold`.
+# In a checkout they stay importable as `examples.graphs`.
+[tool.hatch.build.targets.wheel.force-include]
+"examples/graphs" = "agentfold/_examples"
 
 [tool.ruff]
 line-length = 100

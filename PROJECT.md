@@ -24,6 +24,8 @@ Paper: *Rethinking the Value of Multi-Agent Workflow: A Strong Single Agent Base
 - No human-in-the-loop nodes.
 - No hosted service, no dashboard.
 
+**Distribution (added Dec 2026).** §2's "no hosted service, no dashboard" predates the gateway, which is the one hosted service. agentfold may also ship *demo surfaces*: a local MCP server, a Colab notebook and a Hugging Face Space. Any hosted surface (the Space, or a remote MCP endpoint) works **only on the example graphs bundled with agentfold**. It never imports, runs or unpickles code or module paths that arrive over the network. Analysing your own graph happens in your own environment (CLI, local MCP over stdio, Colab). No new REST service: hosted routing is the gateway.
+
 ## 3. Hard rules for the coding agent
 1. Python 3.11+, type hints everywhere, `pytest`, `ruff`, `mypy` (non-strict ok). Commit after each passing phase with a clear message.
 2. Never put API keys in the repo. Read from env vars. Add `.env` to `.gitignore`.
