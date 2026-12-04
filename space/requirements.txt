@@ -1,0 +1,5 @@
+# agentfold with LangGraph (the example graphs) and the Anthropic SDK (the optional
+# live bench with the visitor's own key). Pinned to the release this Space targets.
+agentfold[langgraph,anthropic]==0.3.0
+# Same version as sdk_version in README.md; the [mcp] extra enables the MCP endpoint.
+gradio[mcp]==6.33.0
