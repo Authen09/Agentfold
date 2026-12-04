@@ -52,6 +52,8 @@ def test_live_cell_is_off_by_default_and_capped() -> None:
     assert "RUN_LIVE = False" in src
     assert 'AGENTFOLD_MAX_USD"] = "0.50"' in src
     assert "google.colab" in src and "getpass" in src
+    # A failed secret read says why, instead of silently waiting for typing.
+    assert "Notebook access" in src and "The cell waits for it" in src
     assert "print(os.environ" not in src  # the key is never printed
 
 

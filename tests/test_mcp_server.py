@@ -1044,3 +1044,20 @@ def test_printed_config_actually_starts_a_working_server(
     names, res = asyncio.run(go())
     assert names == TOOLS
     assert _data(res)["verdict"] == "compilable"
+
+
+def test_budget_stop_message_shows_the_exact_cap() -> None:
+    from agentfold.llm.types import BudgetExceeded
+
+    msg = mcp_server.budget_message("bench_workflow", BudgetExceeded(0.000264, 0.00001, "x"))
+    assert msg.startswith("budget exceeded during bench_workflow")
+    assert "max_usd cap of $0.00001" in msg and "$0.000264" in msg
+    assert "$0.00 " not in msg  # the old, rounded-away cap
+
+
+@needs_mcp
+def test_tiny_cap_on_fake_provider_reports_the_cap(project: Path) -> None:
+    res = _call(mcp_server.build_server(project), "bench_workflow", {
+        "spec": "examples.graphs.plan_execute:graph", "max_usd": 0.000000001,
+    })
+    assert res.is_error and "max_usd cap of $0.000000001" in _text(res)

@@ -24,7 +24,7 @@ agentfold bench   examples.graphs.plan_execute:graph --dataset your_golden.jsonl
 | `plan_execute` | compilable | plan → step → step → synthesize; longest chain, biggest cache win |
 | `branching` | partial | static path-map router, but node models are unknown* |
 | `dynamic_router` | partial | router has no static path map (targets found by tracing) |
-| `reflection_loop` | partial | a real cycle (draft → critique → revise → …) |
+| `reflection_loop` | partial | a real cycle (draft → critique → revise), but node models are unknown* |
 | `multi_model` | not compilable | drafter on Haiku, critic on Sonnet (Prop 1: one model) |
 | `tool_search` | not compilable | a non-deterministic tool (Prop 1(i)) |
 | `fan_out` | not compilable | parallel fan-out (a v0.1 non-goal) |

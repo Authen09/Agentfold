@@ -89,7 +89,7 @@ EXAMPLES: tuple[tuple[str, str, str | None, str], ...] = (
     ("dynamic_router", "partial", "router_targets_unknown",
      "router has no static path map (targets found by tracing)"),
     ("reflection_loop", "partial", "model_unknown",
-     "a real cycle (draft -> critique -> revise -> ...)"),
+     "a real cycle (draft -> critique -> revise); partial because node models are unknown"),
     ("multi_model", "not_compilable", "multi_model",
      "drafter on Haiku, critic on Sonnet (Prop 1: one model)"),
     ("tool_search", "not_compilable", "nondeterministic_tool",
@@ -473,6 +473,21 @@ class PooledClient(BudgetedClient):
         return resp
 
 
+def _usd(x: float) -> str:
+    """Dollars without rounding small caps away ($0.00001 stays $0.00001)."""
+    text = f"{x:.10f}".rstrip("0").rstrip(".")
+    return text if text not in ("", "0") else "0"
+
+
+def budget_message(what: str, e: BudgetExceeded) -> str:
+    """Say plainly that the run was stopped on purpose, and at which cap."""
+    return (
+        f"budget exceeded during {what}: stopped at the run's max_usd cap of "
+        f"${_usd(e.max_usd)} after spending ${_usd(e.spent_usd)}. The run stops at the "
+        "first model call that crosses the cap; raise max_usd to allow more."
+    )
+
+
 def _client_factory(
     provider: str, pool: SpendPool, settings: ServerSettings
 ) -> Callable[[], Any]:
@@ -741,7 +756,7 @@ def run_request(request: dict[str, Any]) -> dict[str, Any]:
     except SpecRefused as e:
         return {"ok": False, "message": str(e)}
     except BudgetExceeded as e:
-        return {"ok": False, "message": f"budget exceeded during {tool}: {e}"}
+        return {"ok": False, "message": budget_message(tool, e)}
     except SystemExit as e:
         return {"ok": False, "message": (
             f"your code called sys.exit({e.code!r}) while {tool} was loading or running "
@@ -918,7 +933,7 @@ def build_server(
         if isinstance(e, (SpecRefused, WorkerFailure)):
             return ToolError(str(e))
         if isinstance(e, BudgetExceeded):
-            return ToolError(f"budget exceeded during {what}: {e}")
+            return ToolError(budget_message(what, e))
         if isinstance(e, SystemExit):
             return ToolError(f"{what} failed: sys.exit({e.code!r}) was called")
         return ToolError(f"{what} failed: {type(e).__name__}: {e}")
