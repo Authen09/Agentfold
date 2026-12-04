@@ -165,8 +165,12 @@ def test_space_front_matter() -> None:
 
 
 def test_requirements_pin_agentfold_and_match_the_sdk_version() -> None:
+    import agentfold
+
     reqs = (SPACE / "requirements.txt").read_text(encoding="utf-8")
-    assert re.search(r"^agentfold\[[^\]]*langgraph[^\]]*\]==\d+\.\d+\.\d+$", reqs, re.M)
+    pin = re.search(r"^agentfold\[[^\]]*langgraph[^\]]*\]==(\d+\.\d+\.\d+)$", reqs, re.M)
+    assert pin, "requirements.txt must pin agentfold exactly"
+    assert pin.group(1) == agentfold.__version__, "the Space must pin THIS release"
     gradio_pin = re.search(r"^gradio\[mcp\]==([\d.]+)$", reqs, re.M)
     assert gradio_pin and gradio_pin.group(1) == _front_matter()["sdk_version"]
 

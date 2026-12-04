@@ -38,6 +38,18 @@ needs nothing but a `base_url` change.
   spike that did **not** beat a one-line baseline. Kept, clearly labeled, as a
   record of what was tried and why it stopped.
 
+- **Ways in (0.3.0)** — the same library, reached four ways:
+  - `agentfold` CLI (`analyze` / `bench` / `route`).
+  - `agentfold/mcp_server.py` — `agentfold-mcp`, an MCP server for any MCP-compatible
+    client. Run it inside your project; your graphs load in a worker subprocess.
+    `--transport streamable-http` is examples-only, for demo hosting.
+  - `examples/notebooks/agentfold_quickstart.ipynb` — the Colab quickstart (no key needed).
+  - `space/` — the Hugging Face Space (Gradio), bundled examples only; also a
+    remote MCP endpoint.
+  The example graphs ship inside the wheel as `agentfold._examples`.
+  **Analyse your own graph locally (CLI, MCP, Colab). The Space demos the bundled
+  examples.**
+
 ## Status honestly
 - **Code:** engine, route, and gateway complete; 390+ tests (offline by default),
   ruff + mypy clean. Gateway live-proven on real Anthropic + OpenAI (routing,

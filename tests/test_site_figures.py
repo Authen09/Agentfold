@@ -393,7 +393,7 @@ def test_platform_page_states_each_pillar_status() -> None:
 
 def _cli_sources() -> str:
     files = [AGENTFOLD / "cli.py", AGENTFOLD / "gateway" / "__main__.py", AGENTFOLD / "gateway" / "dashboard.py",
-             ROOT / "tests" / "conftest.py"]
+             AGENTFOLD / "mcp_server.py", ROOT / "tests" / "conftest.py"]
     return "\n".join(f.read_text(encoding="utf-8") for f in files)
 
 

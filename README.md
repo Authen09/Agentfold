@@ -20,6 +20,19 @@ Two independent levers, which stack:
 > all numbers below are *measured on benchmarks*, not promised on your traffic.
 > New here? Read **[`docs/OVERVIEW.md`](docs/OVERVIEW.md)** — the one-page product map.
 
+## Try it
+
+Four ways in. None needs an API key to start.
+
+| Way in | What you get |
+|---|---|
+| **pip** | `pip install "agentfold[langgraph]"`, then `agentfold analyze mypkg.graph:graph` on your own graph. *Version 0.3.0 (with the MCP server and bundled examples) is not on PyPI yet; until it is, install from a clone: `pip install -e ".[dev]"`.* |
+| **MCP** | Use agentfold from Claude Code, Claude Desktop, Cursor, VS Code or any MCP-compatible client. Run it inside your project: see [Use agentfold from any MCP client](#use-agentfold-from-any-mcp-client). |
+| **Colab** | [Open the quickstart notebook](https://colab.research.google.com/github/Authen09/Agentfold/blob/main/examples/notebooks/agentfold_quickstart.ipynb): analyse, compile and bench the bundled examples in your browser, plus an optional capped live bench. |
+| **Hugging Face Space** | A hosted demo of the bundled examples, which is also a remote MCP endpoint. *Link added once the Space is deployed.* |
+
+Analyse your own graph locally (CLI, MCP, Colab). The Space demos the bundled examples.
+
 ---
 
 ## The gateway (route, universal) — the fastest way to try it

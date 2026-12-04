@@ -137,7 +137,40 @@
         <p class="lead mt-5 max-w-prose">Developers can run the gateway from source in a few minutes. Teams can tell us about a workflow and get an honest read on whether agentfold would help it.</p>
         <div class="mt-8 flex flex-col gap-3 sm:flex-row">
           <a href="#install" class="btn btn-primary">Install from source</a>
-          <a href="#audit" class="btn btn-secondary">Request a free audit</a>
+          <a href="#try-it" class="btn btn-secondary">Try it in your browser</a>
+          <a href="#audit" class="btn btn-ghost">Request a free audit</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Try it -->
+    <section id="try-it" class="section border-b border-line">
+      <div class="container-site">
+        <p class="eyebrow">Try it</p>
+        <h2 class="mt-4 max-w-3xl text-h2 font-semibold">See it work before you install anything</h2>
+        <p class="lead mt-5 max-w-prose">Three ways in. None of them needs an API key.</p>
+        <div class="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <article class="card" data-try="colab">
+            <p class="eyebrow">Notebook</p>
+            <h3 class="mt-4 text-h3 font-semibold">Run the quickstart in Colab</h3>
+            <p class="mt-2 text-sm leading-relaxed text-muted">Analyse three example graphs, compile one into a single cached conversation and bench it offline, all in your browser. An optional last cell runs a small live bench with your own key, with a hard spend cap.</p>
+            <p class="mt-6 text-sm text-faint" data-release-url="https://colab.research.google.com/github/Authen09/Agentfold/blob/main/examples/notebooks/agentfold_quickstart.ipynb">The Colab link opens with the 0.3.0 release.</p>
+          </article>
+          <article class="card" data-try="space">
+            <p class="eyebrow">Demo</p>
+            <h3 class="mt-4 text-h3 font-semibold">Try the hosted demo</h3>
+            <p class="mt-2 text-sm leading-relaxed text-muted">A Hugging Face Space that analyses and compiles the ten bundled example graphs, offline, and shows the measured results with their losses. It runs only the bundled examples: to check your own graph, use the notebook, the CLI or MCP. The Space is also an MCP server.</p>
+            <p class="mt-6 text-sm text-faint" data-release-url="">The Space link opens with the 0.3.0 release.</p>
+          </article>
+          <article class="card sm:col-span-2 lg:col-span-1" data-try="mcp">
+            <p class="eyebrow">MCP</p>
+            <h3 class="mt-4 text-h3 font-semibold">Use it from your AI assistant</h3>
+            <p class="mt-2 text-sm leading-relaxed text-muted">agentfold ships an MCP server, so any MCP-compatible client, such as Claude Code, Claude Desktop, Cursor or VS Code, can call it. Run it inside your project, where your graphs and LangGraph are installed, and let it print the config for your client:</p>
+            <div class="code-block mt-4">
+              <div class="code-block-header"><span>shell · in your project</span><button type="button" class="copy-btn" data-copy><span data-copy-label>Copy</span></button></div>
+              <pre><code>.venv/bin/agentfold-mcp --print-config claude-desktop</code></pre>
+            </div>
+          </article>
         </div>
       </div>
     </section>
