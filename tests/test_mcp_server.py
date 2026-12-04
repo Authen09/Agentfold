@@ -966,13 +966,35 @@ def test_print_config_json_clients(
     assert "ANTHROPIC_API_KEY" not in out
 
 
+def _split_command(line: str, windows: bool) -> list[str]:
+    """Split a printed command the way that platform's shell would. On Windows the
+    command comes from subprocess.list2cmdline, whose backslash paths POSIX-mode
+    shlex would mangle (it treats \\ as an escape)."""
+    import shlex
+
+    if not windows:
+        return shlex.split(line)
+    return [w[1:-1] if len(w) >= 2 and w[0] == w[-1] == '"' else w
+            for w in shlex.split(line, posix=False)]
+
+
+def test_windows_command_split_round_trips() -> None:
+    """Runs on every OS: the Windows branch recovers backslash paths with spaces."""
+    import subprocess
+
+    words = ["claude", "mcp", "add", "--transport", "stdio", "agentfold", "--",
+             r"C:\hostedtoolcache\windows\Python\3.12.10\x64\python.exe", "-m",
+             "agentfold.mcp_server", "--project-root", r"C:\Users\RUNNER~1\Temp\my project"]
+    assert _split_command(subprocess.list2cmdline(words), windows=True) == words
+
+
 def test_print_config_claude_code_is_a_runnable_command(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    import shlex
+    import os
 
     out, _ = _printed(capsys, ["--print-config", "claude-code", "--project-root", str(tmp_path)])
-    words = shlex.split(out.strip())
+    words = _split_command(out.strip(), windows=os.name == "nt")
     assert words[:6] == ["claude", "mcp", "add", "--transport", "stdio", "agentfold"]
     assert words[6] == "--"
     assert Path(words[7]).exists()

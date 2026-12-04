@@ -13,9 +13,9 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install (with dev + langgraph extras)
@@ -34,9 +34,9 @@ jobs:
   mcp-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install (with dev extras)
@@ -44,4 +44,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
       - name: Test the MCP server (offline; FakeLLM only)
-        run: pytest -q tests/test_mcp_server.py
+        # The annotate plugin turns each failure into a check-run annotation, which
+        # is readable without admin rights (unlike the raw job log).
+        run: |
+          pip install pytest-github-actions-annotate-failures
+          pytest -q -rf tests/test_mcp_server.py
