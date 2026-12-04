@@ -121,6 +121,10 @@ Quote them as measured, losses included; do not extrapolate.
 | collaboration | +35% | 7% | ❌ compile hurts |
 | router_solver | **−3%** | 0% | ❌ hurts (no cost win) |
 
+These ten are separately measured workflow patterns. Some share a name with a bundled
+example graph (e.g. plan_execute, rag_answer), but they are different graphs, and
+"compilable" from `analyze` only means folding is allowed, not that quality holds.
+
 Takeaway: compiling cut input-token cost in 9 of 10 workflows (~30% average), but
 applying it unconditionally degrades quality on most. Compile selectively: only
 where `analyze` expects equivalence to hold, and verify with `bench`.

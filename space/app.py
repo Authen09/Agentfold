@@ -27,7 +27,7 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from agentfold.analyze import NOT_COMPILABLE, analyze_graph
 from agentfold.compile import compile_from_analysis
@@ -45,6 +45,8 @@ from agentfold.mcp_server import (
 )
 
 EXAMPLE_NAMES = [e[0] for e in EXAMPLES]
+# A Literal becomes an enum in the MCP tool schema, so clients see every valid name.
+ExampleName = Literal[tuple(EXAMPLE_NAMES)]  # type: ignore[valid-type]
 _WHY = {e[0]: e[3] for e in EXAMPLES}
 _EXPECTED = {e[0]: e[1] for e in EXAMPLES}
 # Compilable examples that ship sample inputs: the ones worth a live bench.
@@ -58,6 +60,31 @@ SETTINGS = ServerSettings(project_root=Path(tempfile.gettempdir()), examples_onl
 _NO_LOG = os.devnull  # the demo keeps no run logs
 
 REPO_URL = "https://github.com/Authen09/Agentfold"
+
+QUALITY_NOTE = (
+    "**Compilable means folding is allowed, not that quality stays the same.** The "
+    "Proposition 1 conditions hold, but in measured runs (see *Measured results*) "
+    "some workflows lost quality when compiled. Bench it on your own data, with a "
+    "quality metric, before switching."
+)
+
+
+def mcp_url() -> str:
+    """This Space's MCP endpoint. Hugging Face sets HF_SPACE_HOST (older name:
+    SPACE_HOST), possibly followed by a custom domain after a comma."""
+    host = os.environ.get("HF_SPACE_HOST") or os.environ.get("SPACE_HOST") or ""
+    host = host.split(",")[0].strip()
+    return f"https://{host}/gradio_api/mcp/" if host else \
+        "https://<this-space>.hf.space/gradio_api/mcp/"
+
+
+LIVE_NOTE = (
+    "Run separate vs compiled on a real model with **your own** Anthropic key. It "
+    "costs a few cents of your credit and stops at your cap (at most ${cap:.2f}). The "
+    "key is used for this one request: it is not stored, not logged and never sent to "
+    "the API or MCP endpoints. It does travel to this Space's server (over HTTPS), so "
+    "use a key with a **low spending limit**, and delete it afterwards if you like."
+)
 
 
 class NotAnExample(ValueError):
@@ -249,6 +276,8 @@ def analyze_markdown(name: str) -> tuple[str, str]:
     wf = d.get("workflow")
     if wf:
         lines += ["", f"Models: `{', '.join(wf['models']) or 'unknown'}`"]
+    if d["verdict"] != "not_compilable":
+        lines += ["", QUALITY_NOTE]
     lines += ["", "Cost: not estimated. agentfold never prices a run it hasn't measured."]
     s = d["structure"]
     graph_md = [f"**Nodes:** {', '.join(f'`{n}`' for n in s['nodes'])}", "", "**Edges:**"]
@@ -294,9 +323,12 @@ This Space runs **only the ten example graphs bundled with agentfold**, offline.
 notebook: see the [repository]({REPO_URL}).
 """
 
-_MCP_NOTE = """**MCP:** this Space is also an MCP server (examples only). Add
-`https://<this-space>.hf.space/gradio_api/mcp/` to any MCP client that supports
-remote servers. Tools: `list_examples`, `analyze_example`, `compile_and_run_example`."""
+def mcp_note() -> str:
+    return (
+        f"**MCP:** this Space is also an MCP server (examples only). Add `{mcp_url()}` "
+        "to any MCP client that supports remote servers. Tools: `list_examples`, "
+        "`analyze_example`, `compile_and_run_example`."
+    )
 
 
 def build_demo() -> Any:
@@ -310,12 +342,11 @@ def build_demo() -> Any:
         """
         return list_examples_data()
 
-    def analyze_example(example: str) -> dict[str, Any]:
+    def analyze_example(example: ExampleName) -> dict[str, Any]:
         """Will this bundled example graph compile into one cached conversation?
 
         Args:
-            example: one of linear, rag_answer, plan_execute, branching, dynamic_router,
-                reflection_loop, multi_model, tool_search, fan_out, human_review.
+            example: the bundled example graph to analyse (see list_examples).
 
         Returns:
             The verdict, Proposition-1 findings, fallback nodes, models and the graph's
@@ -326,7 +357,7 @@ def build_demo() -> Any:
         except NotAnExample as e:
             return {"error": str(e)}
 
-    def compile_and_run_example(example: str) -> dict[str, Any]:
+    def compile_and_run_example(example: ExampleName) -> dict[str, Any]:
         """Compile a bundled example and run it once on the offline FakeLLM.
 
         Args:
@@ -364,12 +395,7 @@ def build_demo() -> Any:
             gr.Markdown(PHASE1_RESULTS_MD)
 
         with gr.Tab("Live bench (your key)"):
-            gr.Markdown(
-                f"Run separate vs compiled on a real model with **your own** Anthropic "
-                f"key. It costs a few cents of your credit and stops at your cap "
-                f"(at most ${LIVE_MAX_USD:.2f}). The key is used for this one request: "
-                "it is not stored, not logged and never sent to the API or MCP endpoints."
-            )
+            gr.Markdown(LIVE_NOTE.format(cap=LIVE_MAX_USD))
             live_example = gr.Dropdown(LIVE_EXAMPLES, value="plan_execute", label="Example")
             live_key = gr.Textbox(label="Anthropic API key", type="password",
                                   placeholder="sk-ant-...")
@@ -380,7 +406,7 @@ def build_demo() -> Any:
             live_btn.click(live_bench_text, [live_example, live_key, live_cap], live_out,
                            api_visibility="private")
 
-        gr.Markdown(_MCP_NOTE)
+        gr.Markdown(mcp_note())
 
         # The API / MCP surface: structured, examples-only, no key anywhere.
         gr.api(list_examples, api_name="list_examples")

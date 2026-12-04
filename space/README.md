@@ -49,6 +49,13 @@ https://<this-space>.hf.space/gradio_api/mcp/
 Tools: `list_examples`, `analyze_example`, `compile_and_run_example`.
 Resource: `agentfold://results/phase1` (the measured table).
 
+On free hardware a Space goes to sleep after 48 hours without visitors, so the
+first call after a quiet spell waits while it wakes up. Raise your client's
+timeout, or open the Space page once, if that call times out.
+
+For the live bench, use a key with a low spending limit: the key travels to the
+Space's server over HTTPS for that one request.
+
 ## Run it locally
 
 ```bash

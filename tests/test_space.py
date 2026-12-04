@@ -216,6 +216,46 @@ def test_mcp_lists_three_tools_and_hides_the_live_bench(running: Any) -> None:
     assert by_type["resource"] == ["phase1_results"]
     assert set(by_type) == {"tool", "resource"}  # nothing else, e.g. no live bench
     tools = [e for e in entries if e["meta"]["mcp_type"] == "tool"]
+    # Clients see the full list of valid examples as an enum, not a truncated sentence.
+    from agentfold.mcp_server import EXAMPLES
+
+    for t in tools:
+        if t["name"] != "list_examples":
+            prop = t["inputSchema"]["properties"]["example"]
+            assert prop["enum"] == [e[0] for e in EXAMPLES], t["name"]
     for t in tools:  # no tool takes anything key-like
         props = json.dumps(t).lower()
         assert "api_key" not in props and "password" not in props
+
+
+# --- honesty and setup notes -----------------------------------------------------------
+
+
+def test_compilable_verdict_warns_that_quality_can_still_change(app: Any) -> None:
+    verdict_md, _ = app.analyze_markdown("plan_execute")
+    assert "COMPILABLE" in verdict_md and app.QUALITY_NOTE in verdict_md
+    blocked_md, _ = app.analyze_markdown("multi_model")
+    assert app.QUALITY_NOTE not in blocked_md
+
+
+def test_results_say_measured_workflows_differ_from_bundled_examples() -> None:
+    from agentfold.mcp_server import PHASE1_RESULTS_MD
+
+    assert "different graphs" in PHASE1_RESULTS_MD
+    assert "only means folding is allowed" in PHASE1_RESULTS_MD
+
+
+def test_mcp_url_uses_the_space_host(app: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HF_SPACE_HOST", raising=False)
+    monkeypatch.delenv("SPACE_HOST", raising=False)
+    assert "<this-space>" in app.mcp_url()
+    monkeypatch.setenv("HF_SPACE_HOST", "me-agentfold.hf.space,demo.example.com")
+    assert app.mcp_url() == "https://me-agentfold.hf.space/gradio_api/mcp/"
+    monkeypatch.delenv("HF_SPACE_HOST")
+    monkeypatch.setenv("SPACE_HOST", "me-agentfold.hf.space")
+    assert app.mcp_url() == "https://me-agentfold.hf.space/gradio_api/mcp/"
+
+
+def test_live_note_advises_a_low_limit_key(app: Any) -> None:
+    note = app.LIVE_NOTE.format(cap=app.LIVE_MAX_USD)
+    assert "low spending limit" in note and "$0.25" in note
