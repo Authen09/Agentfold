@@ -11,7 +11,6 @@ pinned: false
 license: apache-2.0
 short_description: Can a LangGraph workflow fold into one cached chat?
 tags:
-  - mcp-server
   - langgraph
   - agents
   - llm
